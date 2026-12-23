@@ -1,0 +1,36 @@
+# Python & environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+
+# OS & Editors
+.DS_Store
+.vscode/
+.idea/
+
+# Large artifacts (stored locally or on Google Drive in Colab, never committed to Git)
+outputs/
+data/
+checkpoints/
+wandb/
+references/*
+!references/README.md
+*.pt
+*.pth
+*.bin
+*.safetensors
+*.gguf
+*.parquet
+*.jsonl
+*.log
+
+# Keep tracked templates / docs exceptions
+!docs/**/*.md
+!configs/**/*.yaml
