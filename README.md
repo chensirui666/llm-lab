@@ -47,7 +47,7 @@ colab new -s llm-lab --gpu T4
 colab drivemount -s llm-lab
 
 # 3) 首次同步代码并安装依赖（之后本地 git push 后只需 git pull）
-colab ssh -s llm-lab -- "git clone <你的仓库地址> /content/llm-lab && pip install -q -e '/content/llm-lab[tokenizer,logging]'"
+colab ssh -s llm-lab -- "git clone https://github.com/chensirui666/llm-lab.git /content/llm-lab && pip install -q -e '/content/llm-lab[tokenizer,logging]'"
 
 # 4) 检查远程显卡与自动精度配置
 colab ssh -s llm-lab -- "cd /content/llm-lab && git pull && python scripts/check_env.py"
