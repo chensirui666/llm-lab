@@ -17,7 +17,7 @@ build/
 
 # Large artifacts (stored locally or on Google Drive in Colab, never committed to Git)
 outputs/
-data/
+/data/
 checkpoints/
 wandb/
 references/*

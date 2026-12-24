@@ -1,6 +1,6 @@
 # 本地 Apple M5 极速开发、单测与架构消融专用配置（约 13M~15M 参数）
 name: tiny_15m
-vocab_size: 6400
+vocab_size: 12288           # 与主力 64M 共用 M1 词表，总参数约 14.2M
 hidden_size: 384
 num_hidden_layers: 6
 num_attention_heads: 6      # head_dim = 64

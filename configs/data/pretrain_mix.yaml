@@ -1,0 +1,44 @@
+# M1 按清洗后的 UTF-8 正文字节计量（1 MB = 1,000,000 B）。M6 放大只需改 target_total_mb。
+target_total_mb: 50.0
+val_ratio: 0.05
+raw_oversample_factor: 1.4
+seed: 42
+shuffle_buffer_size: 2000
+
+# 按顺序优先选用探活成功的源。path 为仓库内的分片目录或 JSONL 文件。
+categories:
+  zh_general:
+    ratio: 0.50
+    kind: zh
+    sources:
+      - {repo: opencsg/Fineweb-Edu-Chinese-V2.2, config: default, split: train, path: "4_5"}
+      - repo: opencsg/Fineweb-Edu-Chinese-V2.1
+        config: default
+        split: train
+        path: "4_5"
+        note: V2.2 数据卡说明预训练分片与 V2.1 相同，4_5 仅发布于 V2.1。
+  zh_wiki:
+    ratio: 0.20
+    kind: zh
+    sources:
+      - {repo: wikimedia/wikipedia, config: 20231101.zh, split: train, path: 20231101.zh}
+      - {repo: lars1234/baidu-baike-dataset, config: default, split: train, path: 563w_baidubaike.json}
+  code:
+    ratio: 0.12
+    kind: code
+    sources:
+      - {repo: openbmb/UltraData-Code, config: UltraData-Code-L2, split: py, path: data/UltraData-Code-L2/py}
+      - {repo: HuggingFaceTB/smollm-corpus, config: python-edu, split: train, path: python-edu}
+      - {repo: codeparrot/codeparrot-clean, config: default, split: train, path: file-000000000001.json.gz}
+  en_general:
+    ratio: 0.10
+    kind: en
+    sources:
+      - {repo: openbmb/Ultra-FineWeb, config: default, split: en, path: data/ultrafineweb_en}
+      - {repo: wikimedia/wikipedia, config: 20231101.en, split: train, path: 20231101.en}
+  math:
+    ratio: 0.08
+    kind: math
+    sources:
+      - {repo: HuggingFaceTB/finemath, config: finemath-4plus, split: train, path: finemath-4plus}
+      - {repo: AI-MO/NuminaMath-1.5, config: default, split: train, path: data}

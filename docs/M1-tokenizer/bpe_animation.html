@@ -1,0 +1,1083 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Byte-Level BPE</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    :root {
+      --sketch-font: "Comic Sans MS", "Chalkboard SE", "Marker Felt", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", cursive, sans-serif;
+      --mono-font: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    html, body {
+      height: 100%;
+      width: 100%;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      font-family: var(--sketch-font);
+    }
+
+    .mono { font-family: var(--mono-font); }
+
+    .sketch-board {
+      background-image: radial-gradient(color-mix(in srgb, var(--muted-foreground) 22%, transparent) 1.1px, transparent 1.1px);
+      background-size: 20px 20px;
+    }
+
+    .sketch-box {
+      border-radius: 255px 14px 225px 14px / 14px 225px 14px 255px;
+      border: 2px solid var(--border);
+      box-shadow: 2.5px 2.5px 0 color-mix(in srgb, var(--foreground) 12%, transparent);
+    }
+
+    .sketch-pill {
+      border-radius: 16px 11px 15px 12px / 12px 15px 11px 16px;
+      border-width: 2px;
+      border-style: solid;
+      transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease, border-color 0.2s ease;
+    }
+
+    .sketch-btn {
+      border-radius: 12px 7px 13px 8px / 8px 13px 7px 12px;
+      border-width: 2px;
+      border-style: solid;
+      box-shadow: 1.5px 1.5px 0 color-mix(in srgb, var(--foreground) 15%, transparent);
+      transition: transform 0.12s ease, box-shadow 0.12s ease, background-color 0.16s ease;
+    }
+    .sketch-btn:hover:not(:disabled) {
+      transform: translate(-1px, -1px);
+      box-shadow: 2.5px 2.5px 0 color-mix(in srgb, var(--foreground) 22%, transparent);
+    }
+    .sketch-btn:active:not(:disabled) {
+      transform: translate(1px, 1px);
+      box-shadow: 0.5px 0.5px 0 color-mix(in srgb, var(--foreground) 14%, transparent);
+    }
+    .sketch-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+
+    /* 语义马克笔色 */
+    .hachure-blue {
+      background-image: repeating-linear-gradient(-45deg, color-mix(in srgb, #3b82f6 13%, transparent) 0 4px, transparent 4px 9px);
+      border-color: #3b82f6;
+    }
+    .hachure-amber {
+      background-image: repeating-linear-gradient(-45deg, color-mix(in srgb, #f59e0b 20%, transparent) 0 4px, transparent 4px 9px);
+      border-color: #f59e0b;
+    }
+    .hachure-green {
+      background-image: repeating-linear-gradient(-45deg, color-mix(in srgb, #10b981 16%, transparent) 0 4px, transparent 4px 9px);
+      border-color: #10b981;
+    }
+    .hachure-rose {
+      background-image: repeating-linear-gradient(-45deg, color-mix(in srgb, #f43f5e 17%, transparent) 0 4px, transparent 4px 9px);
+      border-color: #f43f5e;
+    }
+    .hachure-purple {
+      background-image: repeating-linear-gradient(-45deg, color-mix(in srgb, #a855f7 17%, transparent) 0 4px, transparent 4px 9px);
+      border-color: #a855f7;
+    }
+    .hachure-gray {
+      background-image: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--muted-foreground) 11%, transparent) 0 4px, transparent 4px 9px);
+      border-color: color-mix(in srgb, var(--muted-foreground) 45%, transparent);
+    }
+
+    .pair-ring {
+      border: 2.5px dashed #f59e0b;
+      border-radius: 14px 10px 15px 11px / 11px 15px 10px 14px;
+      background: color-mix(in srgb, #f59e0b 11%, transparent);
+    }
+
+    .sketch-stamp {
+      border: 2.5px solid #10b981;
+      border-radius: 9px 5px 10px 7px;
+      color: #10b981;
+      transform: rotate(-4deg);
+    }
+
+    @keyframes popIn {
+      0% { opacity: 0; transform: scale(0.78) rotate(-2deg); }
+      68% { opacity: 1; transform: scale(1.06) rotate(0.5deg); }
+      100% { opacity: 1; transform: scale(1) rotate(0deg); }
+    }
+    @keyframes pulsePair {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.045); }
+    }
+    @keyframes stampSlam {
+      0% { opacity: 0; transform: scale(1.8) rotate(-12deg); }
+      70% { opacity: 1; transform: scale(0.96) rotate(-4deg); }
+      100% { opacity: 1; transform: scale(1) rotate(-4deg); }
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(5px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .anim-pop { animation: popIn 0.38s cubic-bezier(0.22, 1, 0.36, 1) both; }
+    .anim-pulse { animation: pulsePair 1.2s ease-in-out infinite; }
+    .anim-stamp { animation: stampSlam 0.4s cubic-bezier(0.22, 1, 0.36, 1) both; }
+    .anim-fade { animation: fadeIn 0.26s ease both; }
+
+    .row-active {
+      background: color-mix(in srgb, #f59e0b 18%, transparent);
+      border-color: #f59e0b !important;
+      transform: translateX(3px);
+    }
+    .row-new {
+      background: color-mix(in srgb, #10b981 16%, transparent);
+      border-color: #10b981 !important;
+    }
+  </style>
+</head>
+<body class="h-screen w-screen overflow-hidden bg-[var(--background)] text-[var(--foreground)] antialiased flex flex-col p-3 gap-2.5 select-none">
+
+  <!-- 极简顶栏：只做阶段导航 -->
+  <header class="shrink-0 flex items-center justify-between gap-2 px-1">
+    <div class="flex items-center gap-2 min-w-0">
+      <span class="text-base sm:text-lg font-bold tracking-tight truncate">Byte-Level BPE</span>
+      <span id="vocab-chip" class="mono text-xs font-bold px-2 py-0.5 sketch-pill border-[var(--border)] bg-[var(--card)]">词表 256/261</span>
+    </div>
+
+    <nav class="flex items-center gap-1.5" role="tablist">
+      <button id="tab-train" onclick="switchStage('train')" class="sketch-btn px-3 py-1 text-xs sm:text-sm font-bold cursor-pointer">① 训练 Train</button>
+      <button id="tab-encode" onclick="switchStage('encode')" class="sketch-btn px-3 py-1 text-xs sm:text-sm font-bold cursor-pointer">② 编码 Encode</button>
+      <button id="tab-decode" onclick="switchStage('decode')" class="sketch-btn px-3 py-1 text-xs sm:text-sm font-bold cursor-pointer">③ 解码 Decode</button>
+    </nav>
+
+    <div class="flex items-center gap-1.5 relative">
+      <button id="btn-custom-toggle" onclick="toggleCustomPopover()" class="hidden sketch-btn px-2.5 py-1 text-xs font-bold border-[var(--border)] bg-[var(--card)] cursor-pointer">
+        ✏️ 换词试试
+      </button>
+      <div id="custom-popover" class="hidden absolute right-0 top-10 z-30 w-64 sketch-box bg-[var(--card)] p-2.5 flex items-center gap-1.5">
+        <input
+          id="custom-input"
+          type="text"
+          value="ai catz🚀<|end|>"
+          maxlength="22"
+          class="flex-1 min-w-0 px-2 py-1 text-xs mono rounded-md border-2 border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] focus:outline-none focus:border-amber-500"
+        />
+        <button onclick="applyCustomText()" class="sketch-btn hachure-blue px-2 py-1 text-xs font-bold cursor-pointer">应用</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- 主内容区：自上而下自然视线 -->
+  <main class="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-12 gap-3">
+
+    <!-- 左侧主白板 -->
+    <section class="md:col-span-8 lg:col-span-9 min-h-0 sketch-box sketch-board bg-[var(--card)] p-4 sm:p-5 flex flex-col gap-3 overflow-hidden">
+
+      <!-- 视线第一落点：当前步骤标题 + 因果说明（永远在图正上方！） -->
+      <div class="shrink-0 flex items-start justify-between gap-3 pb-2.5 border-b-2 border-dashed border-[var(--border)]">
+        <div class="space-y-1 min-w-0">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span id="step-num" class="sketch-pill hachure-amber px-2 py-0.5 text-xs font-bold mono">1 / 12</span>
+            <h2 id="step-title" class="text-sm sm:text-base font-bold"></h2>
+          </div>
+          <p id="step-explain" class="text-xs sm:text-sm text-[var(--muted-foreground)] leading-snug"></p>
+        </div>
+        <div id="stage-stamp" class="shrink-0"></div>
+      </div>
+
+      <!-- 动作依据条（如本轮频次排行 / 当前合并公式 / 命中比对，就近展示“为什么”） -->
+      <div id="evidence-bar" class="shrink-0 hidden justify-center"></div>
+
+      <!-- 中央动画舞台（紧承上方说明与依据） -->
+      <div id="stage-canvas" class="flex-1 min-h-0 flex flex-col items-center justify-center gap-3">
+        <!-- JS 动态渲染 -->
+      </div>
+    </section>
+
+    <!-- 右侧单焦点账本（随阶段切换主角） -->
+    <aside class="md:col-span-4 lg:col-span-3 min-h-0 sketch-box bg-[var(--card)] p-3.5 flex flex-col gap-2 overflow-hidden">
+      <div class="shrink-0 flex items-center justify-between pb-1.5 border-b-2 border-dashed border-[var(--border)]">
+        <span id="ledger-title" class="text-sm font-bold"></span>
+        <span id="ledger-meta" class="mono text-xs text-[var(--muted-foreground)]"></span>
+      </div>
+      <div id="ledger-body" class="flex-1 min-h-0 flex flex-col gap-1.5 text-xs overflow-hidden">
+        <!-- JS 动态渲染 -->
+      </div>
+    </aside>
+
+  </main>
+
+  <!-- 最底部：安静的纯播放控制条（不再放阅读文案） -->
+  <footer class="shrink-0 flex items-center justify-between gap-3 px-2 py-1">
+    <div id="step-dots" class="flex items-center gap-1.5"></div>
+
+    <div class="flex items-center gap-1.5">
+      <button id="btn-prev" onclick="prevStep()" title="上一步 (←)" class="sketch-btn px-2.5 h-8 text-xs font-bold border-[var(--border)] bg-[var(--card)] cursor-pointer">⏮ 上一步</button>
+      <button id="btn-play" onclick="togglePlay()" title="播放 / 暂停 (Space)" class="sketch-btn px-3.5 h-8 text-xs font-bold hachure-green cursor-pointer min-w-[82px]">▶ 自动播放</button>
+      <button id="btn-next" onclick="nextStep()" title="下一步 (→)" class="sketch-btn px-2.5 h-8 text-xs font-bold border-[var(--border)] bg-[var(--card)] cursor-pointer">下一步 ⏭</button>
+      <button onclick="resetStage()" title="重播本段" class="sketch-btn w-8 h-8 text-xs border-[var(--border)] bg-[var(--card)] cursor-pointer">↺</button>
+      <button id="btn-speed" onclick="cycleSpeed()" title="切换倍速" class="sketch-btn px-2 h-8 mono text-xs font-bold border-[var(--border)] bg-[var(--card)] cursor-pointer">1x</button>
+    </div>
+  </footer>
+
+  <script>
+    // 兼容外部独立浏览器：仅当宿主未注入主题变量时，按系统亮/暗色补齐同款变量
+    (function syncStandaloneTheme() {
+      const root = document.documentElement;
+      const vars = ["--background", "--card", "--border", "--foreground", "--muted-foreground"];
+      const lightVars = {
+        "--background": "#f8f9fa",
+        "--card": "#ffffff",
+        "--border": "#d4d8df",
+        "--foreground": "#1e2430",
+        "--muted-foreground": "#64748b",
+      };
+      const darkVars = {
+        "--background": "#12151c",
+        "--card": "#1a1f2b",
+        "--border": "#30384a",
+        "--foreground": "#eef2f7",
+        "--muted-foreground": "#94a3b8",
+      };
+
+      const clearInline = () => vars.forEach(k => root.style.removeProperty(k));
+      window.addEventListener("themechange", clearInline);
+
+      if (getComputedStyle(root).getPropertyValue("--background").trim()) return;
+      const mq = window.matchMedia("(prefers-color-scheme: dark)");
+      const apply = () => {
+        const palette = mq.matches ? darkVars : lightVars;
+        for (const [k, v] of Object.entries(palette)) root.style.setProperty(k, v);
+      };
+      apply();
+      mq.addEventListener("change", apply);
+    })();
+
+    // =========================================================================
+    // 真实迷你 Byte-Level BPE 引擎
+    // =========================================================================
+    const SPECIAL = "<|end|>";
+    const SPECIAL_ID = 260;
+    const VOCAB_LIMIT = 261;
+    const CORPUS = "ai,cat,cats,cats,ai!";
+    const DEFAULT_TEXT = "ai catz🚀<|end|>";
+
+    const MERGES = [
+      { rank: 1, pair: [99, 97],   newId: 256, text: "ca",   bytes: [99, 97],           freq: 3 },
+      { rank: 2, pair: [256, 116], newId: 257, text: "cat",  bytes: [99, 97, 116],      freq: 3 },
+      { rank: 3, pair: [97, 105],  newId: 258, text: "ai",   bytes: [97, 105],          freq: 2 },
+      { rank: 4, pair: [257, 115], newId: 259, text: "cats", bytes: [99, 97, 116, 115], freq: 2 },
+    ];
+
+    const enc = new TextEncoder();
+    const dec = new TextDecoder("utf-8", { fatal: false });
+    const toBytes = s => Array.from(enc.encode(s));
+    const preSplit = s => s.match(/[A-Za-z]+|[0-9]+|\s+|[^\sA-Za-z0-9]/gu) || [];
+
+    function esc(s) {
+      return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    function byteChar(b) {
+      if (b === 32) return "␣";
+      if (b >= 33 && b <= 126) return String.fromCharCode(b);
+      return "0x" + b.toString(16).toUpperCase().padStart(2, "0");
+    }
+
+    function tokMeta(id) {
+      if (id === SPECIAL_ID) return { id, label: SPECIAL, bytes: null, kind: "special" };
+      if (id >= 256) {
+        const m = MERGES.find(x => x.newId === id);
+        return { id, label: m.text, bytes: m.bytes, kind: "merged" };
+      }
+      return { id, label: byteChar(id), bytes: [id], kind: id > 127 ? "unseen" : "byte" };
+    }
+
+    function shortTok(id) {
+      const t = tokMeta(id);
+      return t.kind === "merged" ? `"${t.label}"(${id})` : `'${t.label}'(${id})`;
+    }
+
+    // 真实统计当前所有块内的相邻对频次（用于展示“为什么选这一对”）
+    function countTopPairs(chunks, winnerPair) {
+      const map = new Map();
+      const order = [];
+      for (const c of chunks) {
+        for (let i = 0; i < c.ids.length - 1; i++) {
+          const key = `${c.ids[i]},${c.ids[i + 1]}`;
+          if (!map.has(key)) { map.set(key, { pair: [c.ids[i], c.ids[i + 1]], count: 0 }); order.push(key); }
+          map.get(key).count++;
+        }
+      }
+      return order
+        .map(k => map.get(k))
+        .sort((a, b) => {
+          if (b.count !== a.count) return b.count - a.count;
+          const aWin = a.pair[0] === winnerPair[0] && a.pair[1] === winnerPair[1] ? 1 : 0;
+          const bWin = b.pair[0] === winnerPair[0] && b.pair[1] === winnerPair[1] ? 1 : 0;
+          return bWin - aWin;
+        })
+        .slice(0, 3);
+    }
+
+    // =========================================================================
+    // 状态机构建：每一步把「做什么 + 为什么 + 依据」讲清
+    // =========================================================================
+    function buildTrainSteps() {
+      const rawChunks = ["ai", ",", "cat", ",", "cats", ",", "cats", ",", "ai", "!"];
+      const base = rawChunks.map(c => ({ raw: c, isPunct: !/^[A-Za-z]+$/.test(c), ids: toBytes(c) }));
+
+      function mergedAt(k) {
+        let cur = base.map(c => ({ ...c, ids: [...c.ids] }));
+        for (let r = 0; r < k; r++) {
+          const [a, b] = MERGES[r].pair;
+          const nid = MERGES[r].newId;
+          cur = cur.map(c => {
+            const out = [];
+            for (let i = 0; i < c.ids.length; i++) {
+              if (i < c.ids.length - 1 && c.ids[i] === a && c.ids[i + 1] === b) { out.push(nid); i++; }
+              else out.push(c.ids[i]);
+            }
+            return { ...c, ids: out };
+          });
+        }
+        return cur;
+      }
+
+      const steps = [
+        {
+          mode: "raw",
+          text: CORPUS,
+          title: "准备训练语料 & 设定词表上限",
+          explain: "初始词表已有 256 个基础 UTF-8 字节；设上限为 261（再学 4 条高频合并规则 + 预留 1 个结束符）。",
+          vocabSize: 256, mergesShown: 0, special: false,
+        },
+        {
+          mode: "split",
+          chunks: rawChunks,
+          title: "正则预切分：隔离单词与标点",
+          explain: "先按规则拆成独立小块，后续只允许在每个块内部合并，防止标点 , ! 和单词粘连浪费词表。",
+          vocabSize: 256, mergesShown: 0, special: false,
+        },
+        {
+          mode: "chunks",
+          chunks: base,
+          title: "UTF-8 编码：拆成 0–255 原始字节",
+          explain: "每个英文字母转为 1 个字节数字（如 c=99, a=97, t=116），总计 20 个字节，准备开始统计合并。",
+          vocabSize: 256, mergesShown: 0, special: false,
+        },
+      ];
+
+      MERGES.forEach((m, idx) => {
+        const before = mergedAt(idx);
+        const after = mergedAt(idx + 1);
+        const topPairs = countTopPairs(before, m.pair);
+
+        steps.push({
+          mode: "chunks",
+          chunks: before,
+          pair: m.pair,
+          title: `第 ${m.rank} 轮扫描：找出最频繁的相邻对`,
+          explain: `统计所有词块内部的相邻组合，${shortTok(m.pair[0])} + ${shortTok(m.pair[1])} 出现 ${m.freq} 次排第一，选中它做合并！`,
+          evidence: { type: "ranking", topPairs },
+          vocabSize: 256 + idx, mergesShown: idx, special: false,
+        });
+
+        steps.push({
+          mode: "chunks",
+          chunks: after,
+          justMerged: m.newId,
+          title: `第 ${m.rank} 轮合并：诞生新 Token ${m.newId} ("${m.text}")`,
+          explain: `把刚才圈出的 ${m.freq} 处配对原地替换为绿色新块 ${m.newId}，并把这条规则按顺序写入右侧账本。`,
+          evidence: { type: "formula", left: shortTok(m.pair[0]), right: shortTok(m.pair[1]), out: `${m.newId} "${m.text}"` },
+          vocabSize: 256 + idx + 1, mergesShown: idx + 1, newestRank: m.rank, special: false,
+        });
+      });
+
+      const finalChunks = mergedAt(4);
+      const tokenTotal = finalChunks.reduce((s, c) => s + c.ids.length, 0);
+      steps.push({
+        mode: "train-done",
+        chunks: finalChunks,
+        title: "写入特殊控制符，达到上限 261！",
+        explain: `直接把 ${SPECIAL} 分配给 ID 260（不走统计）。语料从 20 字节压缩成 ${tokenTotal} 个 Token，词表满额收工！`,
+        stamp: "训练完成 261/261 ✓",
+        vocabSize: VOCAB_LIMIT, mergesShown: 4, special: true,
+      });
+
+      return steps;
+    }
+
+    function buildEncodeSteps(text) {
+      const parts = text.split(/(<\|end\|>)/g).filter(Boolean);
+      const segs = [];
+      for (const p of parts) {
+        if (p === SPECIAL) segs.push({ type: "special", raw: p, ids: [SPECIAL_ID] });
+        else preSplit(p).forEach(w => segs.push({ type: "text", raw: w, ids: toBytes(w) }));
+      }
+
+      const steps = [
+        {
+          mode: "enc-raw",
+          text,
+          title: "收到新文本，准备切分成 Token ID",
+          explain: "输入里混合了学过的词根、从未见过的字母/Emoji 和特殊结束符，看看这套词表如何无损处理。",
+        },
+        {
+          mode: "chunks",
+          chunks: segs,
+          showRoleHints: true,
+          title: "先锁定 Special Token，其余拆成 UTF-8 字节",
+          explain: `${SPECIAL} 直接保护为 260 绝不拆碎；普通文本全部转成 0–255 原始字节（未见过的多字节字符标为红块）。`,
+        },
+      ];
+
+      let cur = segs.map(s => ({ ...s, ids: [...s.ids] }));
+      for (const m of MERGES) {
+        const [a, b] = m.pair;
+        let hits = 0;
+        const next = cur.map(s => {
+          if (s.type === "special") return { ...s, ids: [...s.ids] };
+          const out = [];
+          for (let i = 0; i < s.ids.length; i++) {
+            if (i < s.ids.length - 1 && s.ids[i] === a && s.ids[i + 1] === b) { out.push(m.newId); hits++; i++; }
+            else out.push(s.ids[i]);
+          }
+          return { ...s, ids: out };
+        });
+
+        if (hits > 0) {
+          steps.push({
+            mode: "chunks",
+            chunks: cur,
+            pair: m.pair,
+            activeRank: m.rank,
+            title: `按右侧规则 #${m.rank} 扫描：命中 ${hits} 处！`,
+            explain: `编码严格按训练顺序从 #1 往下查；规则 #${m.rank} 在当前字节流中找到了 ${hits} 处 ${shortTok(a)} + ${shortTok(b)}。`,
+            evidence: { type: "scan", rank: m.rank, left: shortTok(a), right: shortTok(b), status: `命中 ${hits} 处`, hit: true },
+          });
+          steps.push({
+            mode: "chunks",
+            chunks: next,
+            justMerged: m.newId,
+            activeRank: m.rank,
+            title: `应用规则 #${m.rank}：合并为 ${m.newId} ("${m.text}")`,
+            explain: `命中处原地缩成 1 个绿色 Token；相邻未匹配到的字符（如未见后缀或 Emoji 字节）安稳保留在原位。`,
+            evidence: { type: "formula", left: shortTok(a), right: shortTok(b), out: `${m.newId} "${m.text}"` },
+          });
+        } else {
+          steps.push({
+            mode: "chunks",
+            chunks: cur,
+            activeRank: m.rank,
+            title: `按右侧规则 #${m.rank} 扫描：未命中，跳过`,
+            explain: `当前所有片段中都没有相邻的 ${shortTok(a)} + ${shortTok(b)}，保持序列不变，继续检查下一条。`,
+            evidence: { type: "scan", rank: m.rank, left: shortTok(a), right: shortTok(b), status: "未命中 · 跳过", hit: false },
+          });
+        }
+        cur = next;
+      }
+
+      const finalIds = cur.flatMap(s => s.ids);
+      const rawBytes = segs.filter(s => s.type === "text").reduce((s, c) => s + c.ids.length, 0);
+      const outTokens = cur.filter(s => s.type === "text").reduce((s, c) => s + c.ids.length, 0);
+      steps.push({
+        mode: "enc-done",
+        ids: finalIds,
+        segments: cur,
+        title: "编码完成：输出给神经网络的 Token ID 序列",
+        explain: `4 条规则扫完：普通文本从 ${rawBytes} 字节压缩为 ${outTokens} 个 Token；未见过的字符自动退回原始字节，绝无 <unk>！`,
+        stamp: "零 <unk> ✓",
+      });
+
+      return { steps, finalIds };
+    }
+
+    function buildDecodeSteps(ids, originalText) {
+      const expanded = ids.map(id => tokMeta(id));
+      const groups = [];
+      let buf = [];
+      function flush() {
+        let i = 0;
+        while (i < buf.length) {
+          const b0 = buf[i];
+          const len = (b0 & 0xF8) === 0xF0 ? 4 : (b0 & 0xF0) === 0xE0 ? 3 : (b0 & 0xE0) === 0xC0 ? 2 : 1;
+          const slice = buf.slice(i, i + len);
+          groups.push({ type: "char", bytes: slice, text: dec.decode(new Uint8Array(slice)), multi: slice.length > 1 });
+          i += len;
+        }
+        buf = [];
+      }
+      for (const item of expanded) {
+        if (item.kind === "special") { flush(); groups.push({ type: "special", text: SPECIAL }); }
+        else buf.push(...item.bytes);
+      }
+      flush();
+      const restored = groups.map(g => g.text).join("");
+
+      return [
+        {
+          mode: "dec-ids",
+          ids,
+          title: "收到纯整数 Token ID 序列",
+          explain: "神经网络预测完只输出这一串数字；解码不靠 Merges，只需要查右侧 Vocab 词表把每个数字变回字节。",
+        },
+        {
+          mode: "dec-lookup",
+          expanded,
+          hitVocab: Array.from(new Set(ids.filter(x => x >= 256))),
+          title: "查 Vocab 词表：每个 ID 展开回原始字节",
+          explain: "ID ≥ 256 的合并词查表展开为多字节（如 257 → 99,97,116）；0–255 本身就是字节直接透传；260 还原控制符。",
+        },
+        {
+          mode: "dec-utf8",
+          groups,
+          title: "拼接连续字节流 → UTF-8 解码成字符",
+          explain: "把所有字节首尾连在一起交给 UTF-8 解码器，连续多字节自动拼回原本的字符/Emoji（见红框合体）。",
+        },
+        {
+          mode: "dec-done",
+          restored,
+          original: originalText,
+          title: "解码完成：100% 无损还原原文！",
+          explain: "输出文本与编码前的原始输入逐字符一致——这就是 Byte-Level BPE 能无损覆盖全人类文字的秘密。",
+          stamp: "100% 无损 ✓",
+        },
+      ];
+    }
+
+    // =========================================================================
+    // 播放与交互状态
+    // =========================================================================
+    const SPEEDS = [1, 1.5, 0.7];
+    const state = {
+      stage: "train",
+      idx: 0,
+      playing: false,
+      speedIdx: 0,
+      timer: null,
+      testText: DEFAULT_TEXT,
+      trainSteps: buildTrainSteps(),
+      encodeSteps: [],
+      decodeSteps: [],
+    };
+
+    function rebuildDynamic() {
+      const e = buildEncodeSteps(state.testText);
+      state.encodeSteps = e.steps;
+      state.decodeSteps = buildDecodeSteps(e.finalIds, state.testText);
+    }
+    rebuildDynamic();
+
+    const curSteps = () => state.stage === "train" ? state.trainSteps : state.stage === "encode" ? state.encodeSteps : state.decodeSteps;
+    const curSpeed = () => SPEEDS[state.speedIdx];
+
+    function stopPlay() {
+      state.playing = false;
+      clearTimeout(state.timer);
+      state.timer = null;
+      const btn = document.getElementById("btn-play");
+      btn.textContent = "▶ 自动播放";
+      btn.classList.remove("hachure-amber");
+      btn.classList.add("hachure-green");
+    }
+
+    function schedule() {
+      if (!state.playing) return;
+      const step = curSteps()[state.idx];
+      const baseMs = step.pair ? 2100 : 2500;
+      state.timer = setTimeout(() => {
+        if (!state.playing) return;
+        const steps = curSteps();
+        if (state.idx < steps.length - 1) {
+          state.idx++;
+          render();
+          schedule();
+        } else if (state.stage === "train") {
+          state.stage = "encode"; state.idx = 0; render(); schedule();
+        } else if (state.stage === "encode") {
+          state.stage = "decode"; state.idx = 0; render(); schedule();
+        } else {
+          stopPlay();
+        }
+      }, Math.round(baseMs / curSpeed()));
+    }
+
+    function togglePlay() {
+      if (state.playing) { stopPlay(); return; }
+      if (state.stage === "decode" && state.idx === curSteps().length - 1) {
+        state.stage = "train"; state.idx = 0;
+      }
+      state.playing = true;
+      const btn = document.getElementById("btn-play");
+      btn.textContent = "⏸ 暂停";
+      btn.classList.remove("hachure-green");
+      btn.classList.add("hachure-amber");
+      render();
+      schedule();
+    }
+
+    function switchStage(s) {
+      stopPlay();
+      state.stage = s;
+      state.idx = 0;
+      document.getElementById("custom-popover").classList.add("hidden");
+      render();
+    }
+
+    function prevStep() {
+      stopPlay();
+      if (state.idx > 0) state.idx--;
+      else if (state.stage === "encode") { state.stage = "train"; state.idx = state.trainSteps.length - 1; }
+      else if (state.stage === "decode") { state.stage = "encode"; state.idx = state.encodeSteps.length - 1; }
+      render();
+    }
+
+    function nextStep() {
+      stopPlay();
+      if (state.idx < curSteps().length - 1) state.idx++;
+      else if (state.stage === "train") { state.stage = "encode"; state.idx = 0; }
+      else if (state.stage === "encode") { state.stage = "decode"; state.idx = 0; }
+      render();
+    }
+
+    function resetStage() {
+      stopPlay();
+      state.idx = 0;
+      render();
+    }
+
+    function cycleSpeed() {
+      state.speedIdx = (state.speedIdx + 1) % SPEEDS.length;
+      document.getElementById("btn-speed").textContent = `${curSpeed()}x`;
+    }
+
+    function toggleCustomPopover() {
+      const pop = document.getElementById("custom-popover");
+      pop.classList.toggle("hidden");
+      if (!pop.classList.contains("hidden")) {
+        const inp = document.getElementById("custom-input");
+        inp.focus();
+        inp.select();
+      }
+    }
+
+    function applyCustomText() {
+      const v = document.getElementById("custom-input").value;
+      if (!v.trim()) return;
+      stopPlay();
+      state.testText = v;
+      rebuildDynamic();
+      state.idx = 0;
+      document.getElementById("custom-popover").classList.add("hidden");
+      render();
+    }
+
+    // =========================================================================
+    // 渲染模块（含就近标注与因果依据条）
+    // =========================================================================
+    function tileHTML(id, opts = {}) {
+      const t = tokMeta(id);
+      let cls = "hachure-blue";
+      if (opts.hi) cls = "hachure-amber anim-pulse";
+      else if (opts.fresh) cls = "hachure-green anim-pop ring-2 ring-emerald-500/40";
+      else if (t.kind === "special") cls = "hachure-purple";
+      else if (t.kind === "merged") cls = "hachure-green";
+      else if (t.kind === "unseen") cls = "hachure-rose";
+      else if (opts.muted) cls = "hachure-gray opacity-75";
+
+      const top = t.kind === "special" ? esc(t.label)
+        : t.kind === "merged" ? `"${esc(t.label)}"`
+        : t.kind === "unseen" ? esc(t.label)
+        : `'${esc(t.label)}'`;
+
+      return `
+        <div class="sketch-pill ${cls} px-2.5 py-1.5 min-w-[46px] flex flex-col items-center leading-tight">
+          <span class="text-xs sm:text-sm font-bold mono">${top}</span>
+          <span class="text-[11px] mono opacity-75">${id}</span>
+        </div>
+      `;
+    }
+
+    function roleTagForChunk(c) {
+      if (c.type === "special") return `<span class="text-[11px] text-purple-600 dark:text-purple-400 font-bold">特殊词·锁定</span>`;
+      if (c.ids.some(b => b > 127)) return `<span class="text-[11px] text-rose-600 dark:text-rose-400 font-bold">未见过·保字节</span>`;
+      if (c.isPunct) return `<span class="text-[11px] text-[var(--muted-foreground)]">标点隔离</span>`;
+      return "";
+    }
+
+    function chunksHTML(chunks, opts = {}) {
+      const { pair = null, justMerged = null, showRoleHints = false } = opts;
+      return `
+        <div class="flex flex-wrap items-end justify-center gap-2.5 max-w-full">
+          ${chunks.map(c => {
+            const isSp = c.type === "special";
+            let inner = "";
+            for (let i = 0; i < c.ids.length; i++) {
+              if (pair && !isSp && i < c.ids.length - 1 && c.ids[i] === pair[0] && c.ids[i + 1] === pair[1]) {
+                inner += `
+                  <div class="pair-ring px-1.5 py-1 flex items-center gap-1">
+                    ${tileHTML(c.ids[i], { hi: true })}
+                    <span class="text-xs font-bold text-amber-600 dark:text-amber-400">+</span>
+                    ${tileHTML(c.ids[i + 1], { hi: true })}
+                  </div>
+                `;
+                i++;
+              } else {
+                inner += tileHTML(c.ids[i], { fresh: justMerged === c.ids[i], muted: c.isPunct && !isSp });
+              }
+            }
+            const frame = isSp
+              ? "border-purple-500/50 bg-purple-500/5"
+              : c.isPunct
+                ? "border-dashed border-[var(--border)] bg-[var(--background)]/35"
+                : "border-dashed border-[var(--foreground)]/25 bg-[var(--background)]/55";
+            const hint = showRoleHints ? roleTagForChunk(c) : "";
+            return `
+              <div class="rounded-xl border-2 ${frame} px-2 py-1.5 flex flex-col items-center gap-1">
+                <div class="flex items-center gap-1.5">
+                  <span class="text-[11px] mono text-[var(--muted-foreground)]">${esc(c.raw === " " ? "␣" : c.raw)}</span>
+                  ${hint}
+                </div>
+                <div class="flex items-center gap-1 flex-wrap justify-center">${inner}</div>
+              </div>
+            `;
+          }).join("")}
+        </div>
+      `;
+    }
+
+    function renderEvidence(ev) {
+      const el = document.getElementById("evidence-bar");
+      if (!ev) {
+        el.classList.add("hidden");
+        el.classList.remove("flex");
+        el.innerHTML = "";
+        return;
+      }
+      el.classList.remove("hidden");
+      el.classList.add("flex");
+
+      if (ev.type === "ranking") {
+        el.innerHTML = `
+          <div class="flex flex-wrap items-center justify-center gap-2 text-xs anim-fade">
+            <span class="text-[var(--muted-foreground)] font-bold">本轮相邻对频次:</span>
+            ${ev.topPairs.map((p, i) => `
+              <span class="sketch-pill ${i === 0 ? "hachure-amber font-bold" : "border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)]"} px-2.5 py-0.5 mono">
+                ${i === 0 ? "🏆 " : ""}${esc(shortTok(p.pair[0]))} + ${esc(shortTok(p.pair[1]))} : ${p.count}次
+              </span>
+            `).join("")}
+          </div>
+        `;
+      } else if (ev.type === "formula") {
+        el.innerHTML = `
+          <div class="sketch-pill hachure-green px-3.5 py-1 text-xs sm:text-sm font-bold mono flex items-center gap-2 anim-pop">
+            <span>${esc(ev.left)}</span>
+            <span class="opacity-70">+</span>
+            <span>${esc(ev.right)}</span>
+            <span>━━▶</span>
+            <span class="text-emerald-700 dark:text-emerald-300">${esc(ev.out)}</span>
+          </div>
+        `;
+      } else if (ev.type === "scan") {
+        el.innerHTML = `
+          <div class="sketch-pill ${ev.hit ? "hachure-amber" : "hachure-gray"} px-3.5 py-1 text-xs font-bold mono flex items-center gap-2 anim-fade">
+            <span>规则 #${ev.rank}:</span>
+            <span>${esc(ev.left)} + ${esc(ev.right)}</span>
+            <span>→</span>
+            <span>${esc(ev.status)}</span>
+          </div>
+        `;
+      }
+    }
+
+    function renderCanvas(step) {
+      const stampEl = document.getElementById("stage-stamp");
+      stampEl.innerHTML = step.stamp
+        ? `<div class="sketch-stamp px-3 py-1 text-xs font-bold mono anim-stamp">${esc(step.stamp)}</div>`
+        : "";
+
+      renderEvidence(step.evidence);
+
+      if (step.mode === "raw" || step.mode === "enc-raw") {
+        const cls = step.mode === "raw" ? "hachure-amber" : "hachure-blue";
+        const tag = step.mode === "raw"
+          ? `<div class="flex flex-wrap justify-center gap-2 text-xs text-[var(--muted-foreground)]">
+               <span class="sketch-pill border-[var(--border)] bg-[var(--background)] px-2.5 py-1 mono">初始 256 字节</span>
+               <span class="sketch-pill border-[var(--border)] bg-[var(--background)] px-2.5 py-1 mono">+ 4 轮合并</span>
+               <span class="sketch-pill border-[var(--border)] bg-[var(--background)] px-2.5 py-1 mono">+ 1 Special = 261</span>
+             </div>`
+          : `<div class="flex flex-wrap justify-center gap-2 text-xs text-[var(--muted-foreground)]">
+               <span class="sketch-pill border-[var(--border)] bg-[var(--background)] px-2.5 py-1">已学词根 <b class="mono">ai / cat</b></span>
+               <span class="sketch-pill border-[var(--border)] bg-[var(--background)] px-2.5 py-1">未见过 <b class="mono">z / 🚀</b></span>
+               <span class="sketch-pill border-[var(--border)] bg-[var(--background)] px-2.5 py-1">控制符 <b class="mono">${esc(SPECIAL)}</b></span>
+             </div>`;
+        return `
+          <div class="flex flex-col items-center gap-4 anim-pop max-w-full">
+            <div class="sketch-box ${cls} px-6 py-4 font-bold mono tracking-wide text-center whitespace-nowrap max-w-full overflow-hidden text-ellipsis" style="font-size: clamp(1.15rem, 2.5vw, 2.1rem);">
+              "${esc(step.text)}"
+            </div>
+            ${tag}
+          </div>
+        `;
+      }
+
+      if (step.mode === "split") {
+        return `
+          <div class="flex flex-wrap items-center justify-center gap-2.5">
+            ${step.chunks.map((c, i) => {
+              const word = /^[A-Za-z]+$/.test(c);
+              return `
+                <div class="flex flex-col items-center gap-1 anim-pop" style="animation-delay:${i * 35}ms">
+                  <div class="sketch-pill ${word ? "hachure-blue" : "hachure-gray"} px-4 py-2 text-base sm:text-lg font-bold mono">"${esc(c)}"</div>
+                  <span class="text-[11px] text-[var(--muted-foreground)]">${word ? "词块" : "隔离"}</span>
+                </div>
+              `;
+            }).join("")}
+          </div>
+        `;
+      }
+
+      if (step.mode === "chunks") {
+        return chunksHTML(step.chunks, {
+          pair: step.pair,
+          justMerged: step.justMerged,
+          showRoleHints: step.showRoleHints,
+        });
+      }
+
+      if (step.mode === "train-done") {
+        return `
+          <div class="flex flex-col items-center gap-4 w-full anim-fade">
+            ${chunksHTML(step.chunks)}
+            <div class="flex items-center gap-3 flex-wrap justify-center">
+              <span class="text-xs text-[var(--muted-foreground)]">写入特殊词：</span>
+              ${tileHTML(SPECIAL_ID)}
+              <button onclick="switchStage('encode')" class="sketch-btn hachure-blue px-4 py-1.5 text-xs sm:text-sm font-bold cursor-pointer">进入「② 编码」验证 →</button>
+            </div>
+          </div>
+        `;
+      }
+
+      if (step.mode === "enc-done") {
+        return `
+          <div class="flex flex-col items-center gap-4 anim-fade max-w-full">
+            ${chunksHTML(step.segments, { showRoleHints: true })}
+            <div class="sketch-pill hachure-green px-4 py-2.5 flex flex-wrap items-center justify-center gap-2">
+              <span class="text-xs font-bold">输出 Token IDs:</span>
+              <span class="text-sm sm:text-base font-bold mono">[${step.ids.join(", ")}]</span>
+              <button onclick="switchStage('decode')" class="sketch-btn hachure-purple px-3 py-1 text-xs font-bold cursor-pointer ml-1">送去「③ 解码」→</button>
+            </div>
+          </div>
+        `;
+      }
+
+      if (step.mode === "dec-ids") {
+        return `
+          <div class="flex flex-wrap items-center justify-center gap-2">
+            ${step.ids.map((id, i) => `
+              <div class="sketch-pill border-[var(--foreground)]/45 bg-[var(--background)] px-3.5 py-2.5 text-base sm:text-lg font-bold mono anim-pop" style="animation-delay:${i * 35}ms">
+                ${id}
+              </div>
+            `).join("")}
+          </div>
+        `;
+      }
+
+      if (step.mode === "dec-lookup") {
+        return `
+          <div class="flex flex-wrap items-stretch justify-center gap-2.5 max-w-full">
+            ${step.expanded.map((t, i) => {
+              const cls = t.kind === "special" ? "hachure-purple" : t.kind === "merged" ? "hachure-green" : t.kind === "unseen" ? "hachure-rose" : "hachure-blue";
+              const how = t.kind === "special" ? "特殊词" : t.kind === "merged" ? "查Vocab展开" : "原始字节";
+              return `
+                <div class="sketch-pill ${cls} px-2.5 py-2 flex flex-col items-center justify-center gap-1 min-w-[70px] anim-pop" style="animation-delay:${i * 40}ms">
+                  <span class="text-xs font-bold mono">ID ${t.id}</span>
+                  <span class="text-[11px] opacity-75">↓ ${how}</span>
+                  ${t.kind === "special"
+                    ? `<span class="text-xs font-bold mono">${esc(SPECIAL)}</span>`
+                    : `<div class="flex flex-wrap justify-center gap-1">${t.bytes.map(b => `<span class="text-xs mono font-bold px-1 rounded bg-[var(--card)]/85">${b}</span>`).join("")}</div>`
+                  }
+                </div>
+              `;
+            }).join("")}
+          </div>
+        `;
+      }
+
+      if (step.mode === "dec-utf8") {
+        return `
+          <div class="flex flex-wrap items-stretch justify-center gap-2 max-w-full">
+            ${step.groups.map((g, i) => {
+              if (g.type === "special") {
+                return `
+                  <div class="sketch-pill hachure-purple px-3 py-2 flex flex-col items-center justify-between gap-1 anim-pop" style="animation-delay:${i * 40}ms">
+                    <span class="text-[11px] opacity-75">控制符</span>
+                    <span class="text-sm font-bold mono">${esc(g.text)}</span>
+                  </div>
+                `;
+              }
+              return `
+                <div class="sketch-pill ${g.multi ? "hachure-rose ring-2 ring-rose-500/35" : "hachure-blue"} px-2.5 py-2 flex flex-col items-center justify-between gap-1 anim-pop" style="animation-delay:${i * 40}ms">
+                  <div class="flex gap-1">${g.bytes.map(b => `<span class="text-[11px] mono px-1 rounded bg-[var(--card)]/80">${b}</span>`).join("")}</div>
+                  <span class="text-[11px] opacity-75">${g.multi ? `↓ ${g.bytes.length}字节合体` : "↓ UTF-8"}</span>
+                  <span class="text-base sm:text-lg font-bold mono">${esc(g.text === " " ? "␣" : g.text)}</span>
+                </div>
+              `;
+            }).join("")}
+          </div>
+        `;
+      }
+
+      if (step.mode === "dec-done") {
+        return `
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 w-full max-w-xl anim-pop">
+            <div class="sketch-box bg-[var(--background)] p-4 text-center space-y-1.5">
+              <div class="text-xs text-[var(--muted-foreground)] font-bold">编码前的原始文本</div>
+              <div class="font-bold mono whitespace-nowrap overflow-hidden text-ellipsis" style="font-size: clamp(1rem, 2vw, 1.5rem);">"${esc(step.original)}"</div>
+            </div>
+            <div class="sketch-box hachure-green p-4 text-center space-y-1.5">
+              <div class="text-xs text-emerald-700 dark:text-emerald-300 font-bold">解码后的最终文本</div>
+              <div class="font-bold mono whitespace-nowrap overflow-hidden text-ellipsis" style="font-size: clamp(1rem, 2vw, 1.5rem);">"${esc(step.restored)}"</div>
+            </div>
+          </div>
+        `;
+      }
+      return "";
+    }
+
+    function renderLedger(step) {
+      const titleEl = document.getElementById("ledger-title");
+      const metaEl = document.getElementById("ledger-meta");
+      const bodyEl = document.getElementById("ledger-body");
+
+      const baseRow = `
+        <div class="px-2.5 py-1.5 rounded-lg border border-dashed border-blue-500/50 bg-blue-500/8 flex items-center justify-between mono">
+          <span class="font-bold text-blue-600 dark:text-blue-400">0–255</span>
+          <span class="text-[var(--muted-foreground)]">基础 UTF-8 字节</span>
+        </div>
+      `;
+
+      if (state.stage === "train") {
+        titleEl.textContent = "已学规则 & 新词表";
+        metaEl.textContent = `${step.vocabSize}/${VOCAB_LIMIT}`;
+        const rows = [baseRow];
+        MERGES.slice(0, step.mergesShown).forEach(m => {
+          const isNew = step.newestRank === m.rank;
+          rows.push(`
+            <div class="px-2.5 py-1.5 rounded-lg border-2 ${isNew ? "row-new anim-pop font-bold" : "border-[var(--border)] bg-[var(--background)]/50"} flex items-center justify-between mono">
+              <span>#${m.rank} (${m.pair[0]},${m.pair[1]})</span>
+              <span class="font-bold text-emerald-600 dark:text-emerald-400">${m.newId} "${esc(m.text)}"</span>
+            </div>
+          `);
+        });
+        if (step.mergesShown === 0) {
+          rows.push(`<div class="px-2.5 py-3 rounded-lg border border-dashed border-[var(--border)] text-center text-[var(--muted-foreground)]">等待 BPE 扫描生成规则…</div>`);
+        }
+        if (step.special) {
+          rows.push(`
+            <div class="px-2.5 py-1.5 rounded-lg border-2 border-purple-500 bg-purple-500/15 anim-pop font-bold flex items-center justify-between mono">
+              <span>Special</span>
+              <span class="text-purple-600 dark:text-purple-400">${SPECIAL_ID} ${esc(SPECIAL)}</span>
+            </div>
+          `);
+        }
+        bodyEl.innerHTML = rows.join("");
+        return;
+      }
+
+      if (state.stage === "encode") {
+        titleEl.textContent = "Merges 合并规则表";
+        metaEl.textContent = "按序扫描";
+        bodyEl.innerHTML = MERGES.map(m => {
+          const active = step.activeRank === m.rank;
+          return `
+            <div class="px-2.5 py-2 rounded-lg border-2 ${active ? "row-active font-bold" : "border-[var(--border)] bg-[var(--background)]/50"} flex items-center justify-between mono transition-all">
+              <span>#${m.rank} (${m.pair[0]},${m.pair[1]})</span>
+              <span class="font-bold text-emerald-600 dark:text-emerald-400">→ ${m.newId} "${esc(m.text)}"</span>
+            </div>
+          `;
+        }).join("") + `
+          <div class="mt-auto px-2.5 py-1.5 rounded-lg border border-dashed border-purple-500/50 bg-purple-500/8 flex items-center justify-between mono">
+            <span class="text-purple-600 dark:text-purple-400 font-bold">${esc(SPECIAL)}</span>
+            <span>直接 → ${SPECIAL_ID}</span>
+          </div>
+        `;
+        return;
+      }
+
+      titleEl.textContent = "Vocab 词表字典";
+      metaEl.textContent = "ID 查表";
+      const hits = step.hitVocab || [];
+      bodyEl.innerHTML = [
+        baseRow,
+        ...MERGES.map(m => {
+          const hi = hits.includes(m.newId);
+          return `
+            <div class="px-2.5 py-1.5 rounded-lg border-2 ${hi ? "row-active font-bold" : "border-[var(--border)] bg-[var(--background)]/50"} flex items-center justify-between mono transition-all">
+              <span class="font-bold text-emerald-600 dark:text-emerald-400">${m.newId}</span>
+              <span>"${esc(m.text)}"</span>
+              <span class="text-[var(--muted-foreground)]">[${m.bytes.join(",")}]</span>
+            </div>
+          `;
+        }),
+        `
+          <div class="px-2.5 py-1.5 rounded-lg border-2 ${hits.includes(SPECIAL_ID) ? "row-active font-bold" : "border-purple-500/40 bg-purple-500/8"} flex items-center justify-between mono">
+            <span class="font-bold text-purple-600 dark:text-purple-400">${SPECIAL_ID}</span>
+            <span>${esc(SPECIAL)}</span>
+          </div>
+        `
+      ].join("");
+    }
+
+    function render() {
+      const steps = curSteps();
+      const step = steps[state.idx];
+
+      const vocabNum = state.stage === "train" ? step.vocabSize : VOCAB_LIMIT;
+      document.getElementById("vocab-chip").textContent = `词表 ${vocabNum}/${VOCAB_LIMIT}`;
+
+      ["train", "encode", "decode"].forEach(s => {
+        const el = document.getElementById(`tab-${s}`);
+        const on = state.stage === s;
+        el.className = `sketch-btn px-3 py-1 text-xs sm:text-sm font-bold cursor-pointer ${
+          on ? (s === "train" ? "hachure-amber" : s === "encode" ? "hachure-blue" : "hachure-purple")
+             : "border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)]"
+        }`;
+      });
+
+      document.getElementById("btn-custom-toggle").classList.toggle("hidden", state.stage === "train");
+
+      // 舞台顶部标题 + 因果说明（视线第一落点）
+      document.getElementById("step-num").textContent = `${state.idx + 1} / ${steps.length}`;
+      document.getElementById("step-title").textContent = step.title;
+      document.getElementById("step-explain").textContent = step.explain;
+
+      // 主画布 & 右侧账本
+      document.getElementById("stage-canvas").innerHTML = renderCanvas(step);
+      renderLedger(step);
+
+      // 底部圆点与按钮边界
+      document.getElementById("step-dots").innerHTML = steps.map((_, i) => `
+        <button onclick="jump(${i})" title="第 ${i + 1} 步" class="h-2 rounded-full transition-all cursor-pointer ${
+          i === state.idx ? "w-6 bg-amber-500" : i < state.idx ? "w-2 bg-emerald-500/75" : "w-2 bg-[var(--border)]"
+        }"></button>
+      `).join("");
+
+      document.getElementById("btn-prev").disabled = state.stage === "train" && state.idx === 0;
+      document.getElementById("btn-next").disabled = state.stage === "decode" && state.idx === steps.length - 1;
+    }
+
+    function jump(i) { stopPlay(); state.idx = i; render(); }
+
+    window.addEventListener("keydown", e => {
+      if (document.activeElement && document.activeElement.tagName === "INPUT") {
+        if (e.key === "Enter") applyCustomText();
+        return;
+      }
+      if (e.key === "ArrowRight") nextStep();
+      else if (e.key === "ArrowLeft") prevStep();
+      else if (e.key === " ") { e.preventDefault(); togglePlay(); }
+    });
+
+    window.addEventListener("themechange", render);
+    render();
+  </script>
+</body>
+</html>

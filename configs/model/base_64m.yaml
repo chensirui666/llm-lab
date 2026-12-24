@@ -1,6 +1,6 @@
 # V1 主力现代稠密模型配置（对标 MiniMind-3 ~64M 稠密架构 + Qwen3 QK-Norm）
 name: base_64m
-vocab_size: 6400            # 将在 M1 词表压缩率实验后最终确认（6400 ~ 16384）
+vocab_size: 12288           # M1 四档对比实验定稿，总参数 61.36M，Embedding 占比 15.38%
 hidden_size: 768
 num_hidden_layers: 8
 num_attention_heads: 8      # head_dim = 96
