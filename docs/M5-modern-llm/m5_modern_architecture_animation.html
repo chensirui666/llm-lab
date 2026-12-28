@@ -1,0 +1,677 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>M5 | 现代稠密架构 · ModernLLM</title>
+<style>
+:root {
+  color-scheme: light;
+
+  /* 字体双轨：手绘亲和体 + 等宽技术体 */
+  --hand: "Excalifont", "Virgil", "Segoe Print", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --mono: "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+
+  /* 纸面与墨水 */
+  --paper: #fdfdfc;                     /* 微暖白板主画布 */
+  --surface: #ffffff;                   /* 局部干净纸片底 */
+  --ink: #1e1e1e;                       /* 主墨水深炭灰 */
+  --muted: #59616d;                     /* 次级说明与坐标文字 */
+  --line: #adb5bd;                      /* 辅助细线 / 虚线区框 */
+  --rule: #e6e8ec;                      /* 极轻隔断线 */
+  --dots: rgba(30, 30, 30, 0.075);      /* 20px 白板点阵 */
+
+  /* Open Color 5 色语义体系：深色墨水描边 / 极浅粉彩底 / Shade-2 焦点填充 */
+  --c-blue: #1971c2;   --bg-blue: #e7f5ff;   --tint-blue: #a5d8ff;   /* 主流程 / 输入 / Query */
+  --c-amber: #c26506;  --bg-amber: #fff9db;  --tint-amber: #ffec99;  /* 状态 / 索引 / Key / 队列 */
+  --c-green: #0b875b;  --bg-green: #ebfbee;  --tint-green: #b2f2bb;  /* 输出 / 命中 / Value / 通过 */
+  --c-red: #d6334c;    --bg-red: #fff5f5;    --tint-red: #ffc9c9;    /* 告警 / 掩码 / 瓶颈 / 裁剪 */
+  --c-purple: #6741d9; --bg-purple: #f3f0ff; --tint-purple: #d0bfff; /* 聚合 / 抽象 / 最终变换 */
+
+  /* 证据物便签（用于展示真实代码片段 / JSON / 原始 Payload） */
+  --artifact-bg: #1e2430;
+  --artifact-ink: #eef2f6;
+}
+
+body {
+  color: var(--ink);
+  background:
+    radial-gradient(circle, var(--dots) 0.9px, transparent 1.05px) 0 0 / 20px 20px,
+    var(--paper);
+  font: 500 clamp(13px, 1.15vw, 17px) / 1.4 var(--hand);
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+
+*{box-sizing:border-box}
+html,body{margin:0;width:100vw;height:100vh;height:100dvh;overflow:hidden}
+main{width:min(95vw,1740px);margin:auto;height:100%;display:grid;grid-template-rows:clamp(44px,7.8vh,78px) 1fr clamp(50px,8vh,80px)}
+header,footer,.brand,#cases,.actions,.heading,button{display:flex;align-items:center}
+header,footer,.heading{justify-content:space-between}
+header{border-bottom:1px solid var(--rule)}
+.brand{gap:.88em;font-weight:660;font-size:1.06em}
+.brand b{padding-right:.95em;border-right:1px solid var(--line);font:600 .95em var(--mono);color:var(--muted)}
+button{border:0;background:none;position:relative;isolation:isolate;cursor:pointer;font:inherit;color:var(--muted);justify-content:center;gap:.35em;white-space:nowrap;padding:.45em .65em}
+button:hover:enabled,button[aria-pressed=true]{color:var(--c-blue)}
+button[aria-pressed=true]{font-weight:650}
+button:focus-visible,[role=button]:focus-visible{outline:2px dashed var(--c-blue);outline-offset:2px}
+button:disabled{cursor:default;color:var(--line)}
+.frame{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:-1;overflow:visible}
+#cases{gap:1.2em;font-size:.93em}
+#cases button{padding:.45em .9em}
+#cases button:not([aria-pressed=true]) .frame{display:none}
+section{min-height:0;display:grid;grid-template-columns:37% 63%;padding:1.25vh 0}
+aside,article,.canvas{position:relative;min-height:0;min-width:0}
+aside{border-right:1px dashed var(--line)}
+article{display:flex;flex-direction:column;padding:1.1vh .6vw 0 2.5vw}
+.heading{gap:.5em}
+h1,p{margin:0}
+h1{font-size:clamp(20px,min(2.4vw,4vh),36px);font-weight:700;line-height:1.3}
+.m3-link,.m3-link:visited{color:var(--c-blue);fill:var(--c-blue);cursor:pointer;text-decoration:none}
+.m3-link:hover,.m3-link:focus-visible,.m3-link:hover text,.m3-link:focus-visible text{text-decoration:underline;text-underline-offset:.15em}
+.m3-link:focus-visible{outline:2px dashed var(--c-blue);outline-offset:2px}
+#scale{font-size:.9em;color:var(--muted);white-space:nowrap}
+p{margin:.5em 0 .6em;font-size:clamp(13px,1.21vw,19px);color:var(--muted);text-wrap:pretty}
+[hidden]{display:none!important}
+.canvas{flex:1}
+#map,#scene{display:block;position:absolute;inset:0;width:100%;height:100%;user-select:none}
+svg [role=button]{cursor:pointer}
+svg [data-step]:hover text{fill:var(--c-blue)}
+svg .mono,#progress b,.mono{font-family:var(--mono);font-variant-numeric:tabular-nums;letter-spacing:-.015em}
+svg .flow{animation:draw .48s ease-out backwards}
+.enter{animation:ink-in .25s ease-out}
+.measure{animation:extend .45s ease-out backwards}
+.pass{animation:ink-in .36s ease-out backwards}
+@keyframes extend{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+.reuse{pointer-events:none}
+svg [data-step]:is(:hover,:focus-visible) rect:first-of-type{fill:var(--bg-blue)}
+svg [data-step]:is(:hover,:focus-visible) text{fill:var(--c-blue)}
+svg [data-step]:is(:hover,:focus-visible) path{stroke:var(--c-blue)}
+.twist{transform-origin:190px 203px;animation:turn 5s ease-in-out infinite alternate}
+@keyframes turn{0%,15%{transform:rotate(0deg)}85%,100%{transform:rotate(-57.2957795deg)}}
+@keyframes draw{from{stroke-dasharray:1;stroke-dashoffset:1}to{stroke-dasharray:1;stroke-dashoffset:0}}
+@keyframes ink-in{from{opacity:.2}}
+footer{position:relative;border-top:1px solid var(--rule);color:var(--muted)}
+#progress{display:flex;gap:1em;align-items:center;font-size:.97em}
+#progress b{color:var(--ink);font-size:1.05em}
+.actions{position:absolute;left:50%;transform:translateX(-50%);gap:1em}
+.actions button{color:var(--ink);font-weight:600;padding:.52em .8em}
+.actions button:disabled{color:var(--line)}
+.actions svg:not(.frame){width:1.05em;height:1.05em}
+#play{color:var(--c-blue);min-width:6em}
+#reset{color:var(--muted);font-weight:500}
+#keys{font-size:.76em}
+@media(max-width:1050px){
+  main{width:97vw}article{padding-left:2vw}.actions{gap:.2em}#cases{gap:.4em}
+  #keys{font-size:.75em}#scale{font-size:.77em}
+}
+@media(max-width:850px){
+  #keys{display:none}#cases button{padding:.4em}.brand{font-size:.9em}#cases{font-size:.83em}
+  .heading{flex-wrap:wrap}#scale{font-size:.8em}
+}
+@media(max-width:680px) and (orientation:portrait){
+  main{grid-template-rows:auto 1fr 44px}header{flex-direction:column;gap:.5vh;padding:.8vh 0}
+  section{padding:.6vh 0}article{padding:1vh 1vw 0 1.5vw}
+  #progress{font-size:.8em;gap:.35em}.actions{left:auto;right:0;transform:none;font-size:.85em}
+  .actions button{padding:.4em}h1{font-size:3.7vw}p{font-size:2.8vw}#scale{font-size:2.5vw}
+}
+@media(max-height:550px) and (orientation:landscape){
+  main{grid-template-rows:32px 1fr 36px}section{padding:.5vh 0}article{padding-top:0}
+  h1{font-size:17px}p{font-size:11px;margin:.15em 0}
+  .heading{flex-wrap:nowrap}#scale{font-size:9px}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="brand"><b>M5</b>现代稠密架构 · ModernLLM</div>
+    <div role="group" id="cases" aria-label="切换案例"><span>4 维微缩模型</span>
+      <button data-case="0">案例 1 · “中国的首都是”</button>
+      <button data-case="1">案例 2 · “昨天猫追鼠”</button>
+    </div>
+  </header>
+  <section>
+    <aside aria-label="选择模块"><svg id="map" role="group" aria-label="ModernLLM 计算路径" viewBox="0 0 470 742"></svg></aside>
+    <article>
+      <div aria-live="polite">
+        <div class="heading"><h1 id="title"></h1><span id="scale"></span></div>
+        <p id="why"></p>
+      </div>
+      <div class="canvas"><svg id="scene" role="group" aria-labelledby="title why"></svg></div>
+    </article>
+  </section>
+  <footer>
+    <div id="progress"></div>
+    <div class="actions">
+      <button id="prev">上一步</button><button id="play">播放</button>
+      <button id="next">下一步</button><button id="reset">复位</button>
+    </div>
+    <span id="keys">← / → 切换 · Space 播放 · 点左侧亮框直达</span>
+  </footer>
+</main>
+<script id="engine">
+globalThis.M5 = (() => {
+  'use strict';
+  // 教学用词表和固定权重。微缩一层，D = d_h = 4，保留 6:2 分组；
+  // 与实模 D = 384、d_h = 64 不同。只求末词的注意力行，其他位置提供 K/V。
+  const cases = [
+    {tokens:['中国','的','首都','是'], X:[[4,0,2,-1],[1,3,2,4],[5,1,4,0],[4.8,1.2,3.6,-1.2]]},
+    {tokens:['昨天','猫','追','鼠'], X:[[1,3,-2,4],[0,4,2,3],[3,1,4,2],[-.8,4.4,.8,5.2]]}
+  ];
+  const eps=1e-6, gamma=[1,1,1,1], beta=[0,0,0,0];
+  const sum=a=>a.reduce((s,v)=>s+v,0), mean=a=>sum(a)/a.length;
+  const dot=(a,b)=>sum(a.map((v,i)=>v*b[i])), add=(a,b)=>a.map((v,i)=>v+b[i]);
+  const project=(W,x)=>W.map(r=>dot(r,x));
+  const silu=x=>x/(1+Math.exp(-x));
+  function layerNorm(x){
+    const mu=mean(x), centered=x.map(v=>v-mu);
+    const sigma=Math.sqrt(mean(centered.map(v=>v*v))+1e-5);
+    const hat=centered.map(v=>v/sigma);
+    return {mu,centered,sigma,hat,out:hat.map((v,i)=>v*gamma[i]+beta[i])};
+  }
+  function rmsNorm(x){
+    const rms=Math.sqrt(mean(x.map(v=>v*v))+eps);
+    return {rms,out:x.map((v,i)=>v/rms*gamma[i])};
+  }
+  function rotateHalf(x){
+    const n=x.length/2;
+    return x.slice(n).map(v=>-v).concat(x.slice(0,n));
+  }
+  function rope(x,pos){
+    const r=rotateHalf(x), half=x.length/2;
+    return x.map((v,i)=>{
+      const angle=pos/1e6**((i%half)/half);
+      return v*Math.cos(angle)+r[i]*Math.sin(angle);
+    });
+  }
+  function softmax(scores){
+    const top=Math.max(...scores), a=scores.map(v=>Math.exp(v-top)), z=sum(a);
+    return a.map(v=>v/z);
+  }
+  // 按输出行存放投影矩阵，所有案例共用参数。各头的主权重沿列循环平移。
+  const matrix=(shift,side)=>gamma.map((_,i)=>gamma.map((_,j)=>
+    j===(i+shift)%4?1:j===(i+shift+1)%4?side:0));
+  const Wq=Array.from({length:6},(_,i)=>matrix(i,.1+i*.07));
+  const Wk=[matrix(0,-.1),matrix(2,.35)], Wv=[matrix(1,.3),matrix(3,-.2)];
+  const Wo=gamma.map((_,i)=>Wq.flatMap((_,h)=>gamma.map((_,j)=>i===j?(h+1)/21:0)));
+  const Wgate=[[1,-.3,.2,.4],[-.5,.8,.1,.3],[.2,.3,-.9,.4],[.65,-.2,.55,.3]];
+  const Wup=[[.7,.4,-.3,.1],[.3,-.65,.4,.5],[.6,.15,.3,-.7],[-.3,.5,.5,.2]];
+  const Wdown=[[.2,.3,.5,-.1],[.4,-.1,.35,.2],[-.25,.6,.1,.4],[.5,-.4,.3,.1]];
+  function forward(caseIndex=0){
+    const {tokens,X}=cases[caseIndex], t=X.length-1, x=X[t];
+    const ln=layerNorm(x), rms=rmsNorm(x), input=X.map(v=>rmsNorm(v).out);
+    const kv=Wk.map((W,j)=>({
+      K:input.map((v,i)=>rope(rmsNorm(project(W,v)).out,i)),
+      V:input.map(v=>project(Wv[j],v))
+    }));
+    const heads=Wq.map((W,j)=>{
+      const group=Math.floor(j/3), {K,V}=kv[group];
+      const Q=input.map((v,i)=>rope(rmsNorm(project(W,v)).out,i));
+      const scores=K.map(k=>dot(Q[t],k)/Math.sqrt(k.length)), weights=softmax(scores);
+      const context=gamma.map((_,d)=>dot(weights,V.map(v=>v[d])));
+      return {group,Q,K,V,scores,weights,context};
+    });
+    const delta_attn=project(Wo,heads.flatMap(a=>a.context));
+    const x1=add(x,delta_attn), ffnInput=rmsNorm(x1).out;
+    const gate=project(Wgate,ffnInput), h=gate.map(silu), up=project(Wup,ffnInput);
+    const product=h.map((v,i)=>v*up[i]), delta_ffn=project(Wdown,product);
+    const x_out=add(x1,delta_ffn);
+    const logits=project(cases.flatMap(c=>c.X),rmsNorm(x_out).out);
+    return {tokens,t,x,X,ln,rms,heads,...heads[0],delta_attn,x1,ffnInput,gate,h,up,product,delta_ffn,x_out,logits};
+  }
+  // outputs/m5_arena/stress_qk_norm_{off,on}/metrics.jsonl 中全部 [step, train/max_attn_logit]。
+  const stress={
+    off:[[1,0.8242605924606323],[10,12.305546760559082],[20,83.49242401123047],[30,254.4102783203125],[40,415.5218811035156],[50,527.7042236328125],[60,654.8524780273438],[70,734.8223266601562],[80,834.6698608398438],[90,823.202392578125],[100,880.9546508789062],[110,858.9710693359375],[120,821.639892578125],[130,912.4671020507812],[140,852.519775390625],[150,858.3772583007812],[160,890.89013671875],[170,940.1160888671875],[180,892.2335815429688],[190,852.5493774414062],[200,865.8950805664062]],
+    on:[[1,4.835055351257324],[10,6.404184818267822],[20,6.855698585510254],[30,7.37539529800415],[40,7.417971611022949],[50,7.637764930725098],[60,8.426362037658691],[70,8.191361427307129],[80,8.283865928649902],[90,8.62285327911377],[100,8.667978286743164],[110,8.641103744506836],[120,8.743542671203613],[130,8.699368476867676],[140,9.086760520935059],[150,9.024272918701172],[160,9.030807495117188],[170,8.964807510375977],[180,9.079465866088867],[190,9.308345794677734],[200,9.363089561462402]]
+  };
+  // arena_summary.json 原始精度，依次为 M4、M5、A、B、C、D。
+  const arena=[[15562752,2.5550081120161856,15715.451280191643],[14161536,2.399824700879549,15361.833513337955],[14358144,2.5224752814907943,13985.862924659566],[14161536,2.418466048282298,13187.667624330938],[15341184,2.385338169574554,12824.802140873951],[14161536,2.4108734208767735,11713.145552385737]]
+    .map(([params,bpb,speed])=>({params,bpb,speed}));
+  return {cases,eps,forward,rmsNorm,layerNorm,rotateHalf,rope,silu,stress,arena,Wgate,Wup,Wdown};
+})();
+</script>
+<script>
+'use strict';
+// 1. 确定性手绘线段（三次贝塞尔微抖动，幅度 <= 2.4）
+function sketchStroke(x, y, X, Y, phase = 0) {
+  const dx = X - x, dy = Y - y, len = Math.hypot(dx, dy) || 1;
+  const jitter = t => Math.sin(x * 0.17 + y * 0.27 + X * 0.31 + Y * 0.37 + phase * 11 + t) * Math.min(2.4, len * 0.02);
+  const pt = (r, t) => `${(x + r * dx - jitter(t) * dy / len).toFixed(2)} ${(y + r * dy + jitter(t) * dx / len).toFixed(2)}`;
+  return `M${x} ${y} C${pt(0.28, 2)} ${pt(0.69, 5)} ${X} ${Y}`;
+}
+
+function sketchPath(d, color = 'var(--ink)', width = 1.6, attrs = '') {
+  return `<path d="${d}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" ${attrs}/>`;
+}
+
+// 2. 双遍铅笔边框矩形（支持实线节点 & 虚线分区）
+function sketchBox(x, y, w, h, { stroke = 'var(--ink)', fill = 'var(--surface)', width = 1.6, dashed = false } = {}) {
+  const edges = p =>
+    sketchStroke(x, y, x + w, y, p) +
+    sketchStroke(x + w, y, x + w, y + h, p) +
+    sketchStroke(x + w, y + h, x, y + h, p) +
+    sketchStroke(x, y + h, x, y, p);
+  const bg = fill === 'none' ? '' : `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" fill="${fill}"/>`;
+  if (dashed) {
+    return bg + sketchPath(edges(0), stroke, Math.min(width, 1.3), 'stroke-dasharray="6 5"');
+  }
+  return bg + sketchPath(edges(0), stroke, width) +
+    sketchPath(edges(1), stroke, width * 0.48, 'opacity="0.45" transform="translate(0.55 0.42)"');
+}
+
+// 3. 手绘箭头（带流式生长动画 class="flow"）
+function sketchTip(x, y, angle, color = 'var(--ink)', width = 1.6, len = 10) {
+  const p = da => `${(x - len * Math.cos(angle + da)).toFixed(2)} ${(y - len * Math.sin(angle + da)).toFixed(2)}`;
+  return sketchPath(`M${p(0.44)} Q${(x - len * 0.42 * Math.cos(angle)).toFixed(2)} ${(y - len * 0.42 * Math.sin(angle)).toFixed(2)} ${x} ${y} L${p(-0.44)}`, color, width);
+}
+
+function sketchArrow(x, y, X, Y, { color = 'var(--ink)', width = 1.6, dashed = false } = {}) {
+  const attrs = dashed ? 'stroke-dasharray="5 5"' : 'pathLength="1" class="flow"';
+  return sketchPath(sketchStroke(x, y, X, Y), color, width, attrs) + sketchTip(X, Y, Math.atan2(Y - y, X - x), color, width);
+}
+
+const $ = s=>document.querySelector(s);
+const blue='var(--c-blue)', green='var(--c-green)', red='var(--c-red)', amber='var(--c-amber)',
+      ink='var(--ink)', gray='var(--muted)', light='var(--line)', white='var(--surface)';
+const bg = c=>c.replace('--c-','--bg-');
+const each=(n,fn)=>Array.from({length:n},(_,i)=>fn(i)).join('');
+const fmt=(v,n=2)=>v.toFixed(n).replace(/^-0(\.0+)?$/,'0'+(n?'.'+'0'.repeat(n):'')).replace('-','−');
+const vec=(a,n=2)=>'['+a.map(v=>fmt(v,n)).join(', ')+']';
+const txt=(x,y,s,size=17,c=ink,w=500,a='middle',mono=false)=>
+  `<text x="${x}" y="${y}" text-anchor="${a}" dominant-baseline="central" font-size="${size}" font-weight="${w}" fill="${c}" ${mono?'class="mono"':''}>${s}</text>`;
+const num=(x,y,s,size,c,w,a)=>txt(x,y,s,size,c,w,a,true);
+const box=(x,y,w,h,stroke,fill=white,width=1.35)=>sketchBox(x,y,w,h,{stroke,fill,width});
+const arrow=(x,y,X,Y,color=gray,width=1.4,dashed=false)=>sketchArrow(x,y,X,Y,{color,width,dashed});
+const rule=(x,y,X,Y,c=light,w=1,dashed=false)=>sketchPath(sketchStroke(x,y,X,Y),c,w,dashed?'stroke-dasharray="5 5"':'');
+const dot=(x,y,r,c,cls='')=>`<circle class="${cls}" cx="${x}" cy="${y}" r="${r}" fill="${c}"/>`;
+const rect=(x,y,w,h,fill)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}"/>`;
+const patterns = '<defs>'+['blue','red','green'].map(c=>
+  `<pattern id="hachure-${c}" patternUnits="userSpaceOnUse" width="9" height="9"><path d="M-1 1L1 -1M0 9L9 0M8 10L10 8" stroke="var(--c-${c})" stroke-width="1" opacity=".38"/></pattern>`).join('')+'</defs>';
+function bend(x,y,X,Y,c,w=1.4,attrs=''){
+  const mid=(x+X)/2;
+  return sketchPath(`M${x} ${y} C${mid-2} ${y+.5} ${mid+1} ${Y-.5} ${X} ${Y}`,c,w,attrs||'class="flow" pathLength="1"');
+}
+const nodes=[
+  [52,1,'Embedding 入口','↑ 去位置表 · 0 Dropout'],
+  [135,2,'Pre-RMSNorm','↑ 替 LayerNorm'],
+  [184,3,'QKV 投影 + 拆头','↑ GQA 6:2 · 无 bias'],
+  [233,4,'逐头 QK-Norm','★ 新增 · 只碰 Q/K'],
+  [282,5,'RoPE 旋转','↑ 替绝对位置 · 只转 Q/K'],
+  [331,6,'融合 SDPA','↑ Flash 融合核'],
+  [376,0,'拼回头 + o_proj','去 bias'],
+  [416,0,'Res1 (+)',''],
+  [462,0,'Pre-RMSNorm','同 ② RMSNorm'],
+  [507,7,'SwiGLU 门控 FFN','↑ 3 矩阵门控'],
+  [552,0,'Res2 (+)',''],
+  [607,0,'终 RMSNorm','同 ② RMSNorm'],
+  [654,8,'共享 LM Head &amp; 校验','↑ 共享 · Qwen3 对齐']
+];
+const modules=nodes.filter(r=>r[1]).map(r=>r[2]);
+let step=1,sample=0,timer=null,m;
+function architecture(){
+  const c=229, left=45, width=368, right=left+width;
+  let s=num(c,11,'input_ids  [B, T]',17,ink,620);
+  s+=sketchBox(6,82,435,496,{stroke:light,fill:'none',dashed:true,width:1.1});
+  s+=num(17,96,'ModernBlock × 6',15.5,gray,650,'start')+num(422,96,'[B, T, 384]',15,gray,550,'end');
+  const bypass=(y,Y,label)=>{
+    const xx=32,end=138;
+    return rule(c,y,xx,y,light,1.3,true)+dot(c,y,3,gray)+rule(xx,y,xx,Y,gray,1.2,true)+
+      arrow(xx,Y,end-4,Y,gray,1.2,true)+num(19,(y+Y)/2,label,16,gray,650);
+  };
+  s+=bypass(109,416,'x')+bypass(439,552,'x₁');
+  const vertical=(x,y,label,color,size)=>'<g transform="translate('+x+' '+y+') rotate(-90)">'+
+    rect(-55,-9,110,18,'var(--paper)')+txt(0,0,label,size,color,600)+'</g>';
+  s+=sketchPath('M414 654 C465 655 453 548 454 355 S466 52 417 52',light,1,'stroke-dasharray="4 6" opacity=".75"')+
+    sketchTip(417,52,Math.PI,light,1,7)+vertical(455,369,'权重共享 (tie)',gray,14);
+  s+=rule(right,184,429,184,green,1.1,true)+rule(429,184,429,331,green,1.1,true)+
+    arrow(429,331,415,331,green,1.1,true)+vertical(429,257,'V 旁路直通',green,14);
+  let prev=22;
+  for(const [y,n,label,hint] of nodes){
+    const h=n?36:26, top=y-h/2, active=n===step;
+    s+=sketchPath(sketchStroke(c,prev,c,top-2),light,1.2)+sketchTip(c,top-2,Math.PI/2,gray,1.2,6);
+    prev=y+h/2+1;
+    if(!n){
+      const w=hint?290:182;
+      s+='<g class="reuse" pointer-events="none">'+box(c-w/2,top,w,h,light,'var(--paper)',.95)+
+        txt(c,y,label+(hint?'（'+hint+'）':''),15.5,gray,560)+'</g>';
+      continue;
+    }
+    const name=n+'. '+label;
+    s+='<g role="button" tabindex="0" data-step="'+n+'" aria-pressed="'+active+'" aria-label="'+name+'（'+hint+'）">'+
+      box(left,top,width,h,active?blue:gray,active?bg(blue):white,active?1.9:1.15);
+    if(active)s+=rect(left+1,top+1,32,h-2,'url(#hachure-blue)');
+    s+=txt(left+10,y,name,17,active?blue:ink,650,'start')+
+      txt(right-10,y,hint,14.5,active?blue:gray,560,'end')+'</g>';
+  }
+  s+=arrow(c,674,c,686,gray,1.1)+num(c,700,'logits  [B, T, 12288]',17,green,650);
+  return s+txt(c,729,'灰框为沿用 M4 或复用节点，点亮框看升级原理',14.5,gray);
+}
+
+const word=()=>m.tokens[m.t];
+const leftText=(x,y,s,size=17,c=ink,w=550)=>txt(x,y,s,size,c,w,'start');
+const rightText=(x,y,s,size=17,c=ink,w=550)=>txt(x,y,s,size,c,w,'end');
+const pass=(ms,s)=>'<g class="pass" style="animation-delay:'+ms+'ms">'+s+'</g>';
+const heading=(x,y,label,c=ink)=>txt(x,y,label,21,c,660);
+const split=()=>rule(418,15,418,447,light,1,true);
+const pane=(x,y,w,h,label,c,size=17)=>box(x-w/2,y-h/2,w,h,c,bg(c))+txt(x,y,label,size,c,630);
+function evidence(tag,a,b,mainColor=ink,detailColor=gray){
+  return rule(12,474,824,474,light,1,true)+leftText(16,507,tag,18,blue,680)+
+    leftText(16,542,a,18,mainColor,620)+leftText(16,575,b,16.5,detailColor,540);
+}
+function cells(x,y,w,a,color,precision=2){
+  const pitch=w/a.length;
+  return a.map((v,i)=>box(x+i*pitch,y-21,pitch-6,42,color,bg(color),1.2)+
+    num(x+i*pitch+pitch/2-3,y,fmt(v,precision),18,color,640)).join('');
+}
+function embedding(){
+  let s=split()+heading(205,28,'M4 · 词义加上绝对位置')+heading(626,28,'M5 · 只查词表',blue);
+  for(const x of [205,626]){
+    s+=txt(x,74,'「'+word()+'」  ·  位置 '+m.t,18,gray,600)+arrow(x,95,x,122,gray)+
+      pane(x,149,230,40,'embed_tokens',blue,19);
+  }
+  s+=num(205,194,'+',23,gray,650)+pane(205,237,316,42,'embed_positions[0..511]',amber,18);
+  s+=arrow(205,264,205,291)+txt(205,313,'训练时 Dropout 10%',18,red,650);
+  // 固定 2 / 20 个被丢弃的激活格。每格表示一个激活位置，非微缩向量的维度。
+  s+=each(20,i=>{
+    const x=39+i%10*34,y=343+Math.floor(i/10)*34,mask=i===3||i===16;
+    return box(x,y,26,25,mask?red:light,mask?bg(red):white,1)+
+      (mask?rect(x,y,26,25,'url(#hachure-red)')+rule(x+2,y+2,x+24,y+23,red,2)+rule(x+2,y+23,x+24,y+2,red,2):'');
+  });
+  s+=txt(205,432,'固定掩码示例 · 打叉的激活清零',16,gray);
+  s+=arrow(626,174,626,216,blue)+txt(626,240,'0 位置表 · 0 丢弃',19,green,650)+
+    pass(180,cells(453,301,353,m.x,blue))+txt(626,348,'「'+word()+'」的 4 维纯词向量 x',17,blue,620)+
+    arrow(626,368,626,395,green)+txt(626,420,'送入第 1 层 · 词表权重也供 LM Head 使用',16,green,620);
+  return s+evidence('消融 D  ·  仅调整 Dropout，验证集 BPB 越低越好',
+    'Dropout  0.1 → 0.0        Val BPB  2.4109 → 2.3998',
+    '训练吞吐从 11,713 提升至 15,362 tok/s，约 +31%。');
+}
+
+function normalization(){
+  const {ln,rms}=m;
+  let s=txt(418,22,'「'+word()+'」的同一份输入    x = '+vec(m.x),19,ink,630);
+  s+=rule(418,61,418,446,light,1,true)+heading(205,78,'M4 · LayerNorm')+heading(626,78,'M5 · RMSNorm',blue);
+  s+=leftText(20,128,'① 求均值    μ = '+fmt(ln.mu),17)+
+    leftText(20,166,'② x − μ = '+vec(ln.centered,1),16.5)+
+    leftText(20,204,'③ 除以 σ = '+fmt(ln.sigma,3)+'（含 ε）',17)+
+    leftText(20,242,'④ 逐维乘 γ，再加 β',17);
+  s+=leftText(454,135,'① 直接求均方根，不减均值',17)+
+    num(469,172,'√(mean(x²) + ε) = '+fmt(rms.rms,3),18,blue,620,'start')+
+    leftText(454,220,'② 除以 RMS(x)，再逐维乘 γ',17);
+  function bars(base,a,c,hatch){
+    const zero=base+182;
+    let g=rule(zero,271,zero,446,gray,1);
+    a.forEach((v,i)=>{
+      const y=294+43*i, width=Math.abs(v)*65, x=zero+Math.min(0,v)*65;
+      g+=num(base+20,y,'d'+(i+1),16,gray,550)+rule(base+49,y,base+314,y,light,.8,true)+
+        '<g class="measure" style="transform-origin:'+zero+'px '+y+'px;animation-delay:'+i*55+'ms">'+
+        box(x,y-11,width,22,c,bg(c),1.1)+rect(x,y-10,width,20,'url(#hachure-'+hatch+')')+'</g>'+
+        num(base+371,y,fmt(v),18,c,640,'end');
+    });
+    return g;
+  }
+  s+=bars(15,ln.out,blue,'blue')+bars(437,rms.out,green,'green');
+  return s+evidence('RMSNorm  ·  分母用 fp32 计算，防止半精度平方溢出',
+    'RMS(x) = √(mean(x²) + ε)        y = x / RMS(x) ⊙ γ',
+    'M5 的 eps = 1e-6，γ 初始全 1 且不做 weight_decay。左图用 M4 初值 γ = 1、β = 0。');
+}
+
+function grouped(){
+  let s=heading(205,24,'M4 · MHA  6 : 6')+heading(626,24,'M5 · GQA  6 : 2',blue)+rule(418,10,418,316,light,1,true);
+  for(const offset of [0,420]){
+    const gqa=offset>0, cx=offset+207;
+    s+=txt(cx,62,gqa?'每 3 个 Q 共用 1 组 K/V':'每个 Q 保留独立的 K/V',17,gray);
+    for(let i=0;i<6;i++){
+      const x=offset+44+i*65, target=gqa?offset+(i<3?109:304):x;
+      const end=target+(gqa?(i%3-1)*32:0);
+      s+=pane(x,116,46,36,'Q'+i,blue,16)+
+        pass(i*50,arrow(x,139,end,200,gqa?blue:gray,1.25));
+    }
+    s+=each(gqa?2:6,i=>{
+      const x=offset+(gqa?109+i*195:44+i*65), w=gqa?126:51;
+      return box(x-w/2,207,w,52,amber,bg(amber),1.2)+num(x,226,'KV'+i,16,amber,650)+
+        each(gqa?6:3,k=>rule(x-w*.33+w*.66*k/(gqa?5:2),242,x-w*.33+w*.66*k/(gqa?5:2),252,amber,2));
+    });
+    s+=txt(cx,294,gqa?'KV Cache 省 3 倍！只占原来的 1/3':'推理缓存 · 6 组 K/V',17,gqa?green:gray,630);
+  }
+  s+=rule(12,326,824,326,light,1,true);
+  s+=num(111,365,'y = Wx + b',21,ink,600)+rule(129,377,181,352,red,2.2)+arrow(203,365,251,365,gray)+
+    num(316,365,'y = Wx',21,blue,650)+txt(211,418,'所有线性投影去掉偏置',17,gray);
+  s+=num(448,358,'q_proj          384 → 384',18,ink,600,'start')+
+    num(448,395,'k_proj / v_proj 384 → 128',18,ink,600,'start')+
+    leftText(448,434,'K、V 投影各少 2/3 权重',17,green,650);
+  return s+evidence('消融 C  ·  GQA 少 118 万参数，等量 token 耗时缩短 16.5%',
+    '训练吞吐    GQA  15,362  vs  MHA  12,825 tok/s',
+    'Val BPB    GQA  2.3998  vs  MHA  2.3853，GQA 高 0.0145。缓存对比按推理原理计算。');
+}
+function pressure(){
+  let s=pane(70,51,104,42,'拆头',blue,18)+arrow(129,51,238,51,blue)+num(182,28,'Q / K',16,blue,640)+
+    pane(378,51,264,46,'逐头 RMSNorm(d_h)',blue,19)+arrow(515,51,572,51,blue)+
+    pane(636,51,116,42,'RoPE',blue,18)+arrow(700,51,742,51,blue)+num(783,51,'SDPA',18,ink,650);
+  s+=rule(70,77,70,105,green,1.2,true)+rule(70,105,781,105,green,1.2,true)+arrow(781,105,781,70,green,1.2,true)+
+    rect(271,89,293,30,'var(--paper)')+txt(418,104,'V 旁路直通 · 不归一化，也不旋转',16,green,610);
+  s+=txt(418,142,'Q、K 各用一组 64 维 γ，同类头共享。每层多 128 个参数，6 层共 768 个。',16.5,gray);
+  s+=rule(12,170,824,170,light,1,true)+leftText(14,196,'压测 E  ·  lr = 8e-3  ·  200 步',18,ink,650)+
+    rightText(814,196,'最大注意力打分 · 同一线性刻度',16,gray,600);
+  const X=t=>64+2.33*t, Y=v=>412-.19*v;
+  for(const v of [0,500,1000]){
+    s+=num(53,Y(v),v,15,gray,550,'end')+rule(64,Y(v),533,Y(v),light,1,v!==0);
+  }
+  s+=rule(64,222,64,412,light,1);
+  for(const t of [1,40,80,120,160,200])s+=num(X(t),432,t,14,gray);
+  for(const [series,color] of [[M5.stress.off,red],[M5.stress.on,green]]){
+    let d='';
+    series.forEach(([t,v],i)=>{
+      if(i)d+=sketchStroke(X(series[i-1][0]),Y(series[i-1][1]),X(t),Y(v));
+      s+=dot(X(t),Y(v),2.3,color);
+    });
+    s+=sketchPath(d,color,1.8,'class="flow" pathLength="1"');
+  }
+  s+=txt(299,456,'训练步数 · 每条线 21 个采样点',15,gray);
+  [M5.stress.off,M5.stress.on].forEach((series,j)=>{
+    const v=Math.max(...series.map(r=>r[1])), c=j?green:red, x=629+j*125;
+    s+=rect(x-27,Y(v),54,412-Y(v),bg(c))+rect(x-27,Y(v),54,412-Y(v),'url(#hachure-'+(j?'green':'red')+')')+
+      rule(x-27,Y(v),x+27,Y(v),c,1.8)+rule(x-27,Y(v),x-27,412,c,1.2)+rule(x+27,Y(v),x+27,412,c,1.2)+
+      num(x,Y(v)-17,fmt(v),17,c,650)+txt(x,436,j?'开启':'关闭',16,c,650);
+  });
+  s+=rule(572,412,814,412,light,1)+txt(754,286,'峰值降至',16,green,640)+num(754,316,'≈ 1/100',18,green,650);
+  return s+evidence('关  ·  第 1 步 0.82  →  20 步 83.5  →  40 步 415.5  →  170 步 940.12',
+    '打分差距过大会让 Softmax 坍缩成尖刺，例如 [1, 0, 0]。',
+    '开  ·  采样峰值仅 9.36，约压低 100 倍。200 步 Val BPB 为 2.8401，低于关闭时的 2.8501。',red,green);
+}
+
+function rotary(){
+  // 取第 0 头的第一对通道 (0, 2)，画出已按各自位置转过的真实方向。
+  const q=m.Q[m.t],k=m.K[m.t-1], a=Math.atan2(q[2],q[0]), b=Math.atan2(k[2],k[0]);
+  const diff=Math.atan2(Math.sin(a-b),Math.cos(a-b));
+  const pt=(theta,r)=>[190+r*Math.cos(theta),203-r*Math.sin(theta)];
+  let s=txt(190,23,'第 0 头 · 最快的一对通道',18,ink,640);
+  s+=each(60,i=>{
+    const theta=i*Math.PI/30;
+    return rule(...pt(theta,i%5?133:125),...pt(theta,139),i%5?light:gray,i%5?.9:1.4);
+  });
+  s+=rule(44,203,336,203,light,1,true)+rule(190,55,190,350,light,1,true);
+  let arc='';
+  for(let i=0;i<24;i++)arc+=sketchStroke(...pt(b+diff*i/24,49),...pt(b+diff*(i+1)/24,49));
+  s+='<g class="twist">'+sketchPath(arc,gray,1.6)+arrow(190,203,...pt(a,118),blue,2.45)+
+    arrow(190,203,...pt(b,105),amber,2.45)+dot(190,203,4,ink)+'</g>';
+  s+=txt(101,377,'Q ·「'+word()+'」',18,blue,660)+txt(272,377,'K ·「'+m.tokens[m.t-1]+'」',18,amber,660);
+  s+=num(190,411,'Δφ = '+fmt(Math.abs(diff)*180/Math.PI,1)+'°',19,ink,660)+
+    txt(190,443,'同移一位，两针同转 1 弧度，夹角不变',15.5,gray);
+  s+=leftText(384,44,'①  64 维拆成 32 对快慢指针',19,ink,660)+
+    leftText(417,83,'rope_theta = 1e6，越靠后的对转得越慢。',16.5,gray);
+  s+=leftText(384,147,'②  Q 和 K 各自按绝对位置旋转',19,ink,660)+
+    leftText(417,186,'点积中的位置项只取决于相对距离。',16.5,gray)+
+    leftText(417,217,'推理用 KV Cache，旧 K/V 零重算。',16.5,gray);
+  s+=leftText(384,278,'③  rotate_half 前后对半配对',19,ink,660)+
+    leftText(417,316,'与 Qwen3 对齐，V 不转。',16.5,gray)+
+    num(417,352,'[a, b, c, d] → [−c, −d, a, b]',17,ink,570,'start');
+  s+='<a class="m3-link" href="./m5_rope_animation.html" target="_blank" rel="noopener">'+
+    rect(393,388,417,62,'transparent')+txt(602,418,'展开 RoPE 5 步专题互动动画 ↗',20,blue,660)+
+    rule(451,438,753,438,blue,1.3)+'</a>';
+  return s+evidence('消融 A  ·  去掉 RoPE，换回可学习的绝对位置表',
+    'Val BPB  2.3998 → 2.5225（+0.1227）',
+    '这项退步相当于 M5 相对 M4 总优势的 79%。各项消融可能互相影响，不能直接相加。');
+}
+
+function fused(){
+  let s=rule(432,10,432,385,light,1,true)+heading(213,25,'M4 · 手写 Attention')+heading(637,25,'M5 · 融合 SDPA');
+  s+=txt(99,67,'计算',16,gray)+txt(320,67,'HBM 显存',16,red,620);
+  const ops=['Q @ Kᵀ / √d','加因果掩码','Softmax','乘 V → 输出'];
+  ops.forEach((op,i)=>{
+    const y=111+65*i;
+    s+=pass(i*115,txt(100,y,op,17,ink,630));
+    if(i===3)return;
+    s+=pass(i*115,arrow(181,y-5,272,y-5,red,1.3)+rect(211,y-15,28,20,'var(--paper)')+txt(225,y-5,'写',14,red,560)+
+      box(282,y-18,80,37,red,bg(red),1.1)+rect(283,y-17,78,35,'url(#hachure-red)')+
+      num(322,y,'T × T',16,red,610)+arrow(281,y+17,180,y+52,red,1.3)+rect(217,y+24,28,21,'var(--paper)')+txt(231,y+34,'读',14,red,560));
+  });
+  s+=txt(215,363,'反复搬运整张矩阵 · O(T²) 显存墙',17.5,red,650);
+  s+=each(3,i=>num(575+61*i,71,'QKV'[i],18,blue,620))+each(3,i=>{
+    const x=557+i*61;
+    return box(x,94,35,50,blue,white,1.1)+each(3,j=>rule(x,106+j*12,x+35,106+j*12,blue,.9))+
+      rect(x+1,107,33,10,'url(#hachure-blue)')+arrow(x+17,149,x+17,179,blue,1.25);
+  });
+  s+=sketchBox(462,186,345,84,{stroke:green,dashed:true,fill:bg(green)})+
+    leftText(477,207,'片上高速缓存 SRAM',16,green,650)+
+    txt(634,245,'分块打分 → 在线 Softmax → 累加 V',16,ink,620)+
+    arrow(634,275,634,301,green)+txt(634,319,'直接输出 · 数学等价',17,green,650)+
+    txt(634,362,'O(T) 额外显存 · 依赖后端选择融合核',16.5,green,650);
+  s+=rect(14,402,808,51,'var(--artifact-bg)')+
+    num(418,427,'F.scaled_dot_product_attention(q, k, v, dropout_p=..., is_causal=True)',17,'var(--artifact-ink)',530);
+  return s+evidence('双路径单测  ·  SDPA 与手写实现的最大绝对误差均小于 1e-5',
+    'tiny_15m  =  1.91e-6               base_64m  =  4.17e-6',
+    '融合核省下了 T × T 中间矩阵的读写。注意力计算量仍为 O(T²)，SDPA 也可能回退到普通实现。');
+}
+function swiglu(){
+  let s=leftText(15,27,'M4 · GELU 单通道',19,ink,660)+rightText(821,27,'2 个权重矩阵 = 1,179,648 参数',17,gray,600);
+  const seq=['384','1536','GELU','384'];
+  s+=each(4,i=>num(93+i*216,73,seq[i],20,gray,620)+(i<3?arrow(151+i*216,73,249+i*216,73,gray,1.3):''));
+  s+=rule(14,106,822,106,light,1,true)+leftText(15,139,'M5 · SwiGLU 双支路',19,blue,660)+
+    rightText(821,139,'384 → 1024 → 384  ·  3 个权重矩阵 = 1,179,648 参数',16.5,blue,620);
+  const column=(x,a,c,name)=>txt(x,205,name,16,c,630)+box(x-41,227,82,150,c,bg(c),1.2)+
+    each(4,i=>num(x,248+36*i,fmt(a[i]),17,c,620));
+  s+=column(59,m.ffnInput,blue,'归一化后');
+  s+=bend(105,299,165,233,blue)+sketchTip(165,233,0,blue,1.3,8)+
+    bend(105,299,165,360,amber)+sketchTip(165,360,0,amber,1.3,8);
+  s+=pass(120,txt(306,193,'gate_proj → SiLU · 动态开度',17,blue,650)+
+    cells(173,233,272,m.h,blue)+txt(306,323,'up_proj · 候选特征',17,amber,650)+cells(173,360,272,m.up,amber));
+  s+=pass(280,bend(444,233,486,288,blue)+bend(444,360,486,309,amber)+
+    num(499,299,'⊙',30,ink,650)+arrow(515,299,534,299,gray,1.3)+column(581,m.product,green,'逐位相乘'));
+  s+=pass(440,arrow(630,299,727,299,green,1.4)+num(679,274,'down_proj',15,green,620)+column(775,m.delta_ffn,green,'输出增量'));
+  s+=txt(418,429,'「'+word()+'」第 1 维    SiLU('+fmt(m.gate[0],3)+') × ('+fmt(m.up[0],3)+') ≈ '+fmt(m.product[0],3)+'    ·    门值也可以为负',17,ink,600);
+  return s+evidence('消融 B  ·  两版模型均为 14,161,536 参数，精确等参',
+    'SwiGLU 换回 GELU，Val BPB  2.3998 → 2.4185（+0.0186）',
+    '差值按原始精度计算。上图只计 FFN 矩阵权重，微缩模型两条支路均用 4 维。');
+}
+
+function scoreboard(){
+  let s=pane(128,40,209,45,'embed_tokens',blue,19)+num(267,40,'≡',30,blue,650)+
+    pane(382,40,157,45,'lm_head',blue,19)+leftText(493,23,'同一张词表 · 入口查行，出口打分',17,ink,630)+
+    leftText(493,58,'沿用 M4 的权重共享',16,gray);
+  s+=leftText(20,94,'少存一张表',17,green,640)+num(165,94,'15M  4.72M / 33%      64M  9.44M / 15.4%',17,green,620,'start')+
+    rightText(816,94,'占共享后参数量',15,gray);
+  s+=rule(15,122,820,122,light,1,true)+leftText(18,151,'1:1 键名映射 → HF Qwen3ForCausalLM',18,ink,670)+
+    rightText(817,151,'全量 logits 和 loss 误差均为 0.00e+00',16.5,green,650);
+  s+=num(18,185,'embed_tokens.weight → model.embed_tokens.weight',16,blue,600,'start')+
+    rightText(818,185,'lm_head.weight 原名保留',16,gray);
+  s+=leftText(18,218,'实测覆盖 tiny_15m（共享 / 非共享）与 base_64m，同一输入逐项比较。',16.5,gray);
+  s+=rule(15,245,820,245,light,1,true)+leftText(18,275,'总擂台与消融 · Val BPB 越低越好',19,ink,660)+
+    rightText(817,275,'同训 1,000 步 · 柱从 2.36 起',16,gray);
+  const labels=['M4-classic','M5-modern','A  换回位置表','B  换回 GELU','C  换回 MHA','D  恢复丢弃'];
+  const {arena}=M5, baseline=arena[1].bpb;
+  const position=bpb=>256+(bpb-2.36)*1820;
+  s+=num(202,307,'参数',15,gray)+num(671,307,'BPB',15,gray)+txt(775,307,'相对 M5',15,gray)+
+    rule(256,316,256,536,light,1)+rule(position(baseline),317,position(baseline),537,green,1.1,true);
+  arena.forEach(({params,bpb},i)=>{
+    const y=334+i*37, delta=bpb-baseline, c=i===1?green:i===0?blue:gray;
+    const w=position(bpb)-256;
+    s+=leftText(18,y,labels[i],16.5,c,630)+num(202,y,fmt(params/1e6)+'M',15.5,c,550);
+    s+='<g class="measure" style="transform-origin:256px '+y+'px;animation-delay:'+i*45+'ms">'+
+      box(256,y-9,w,18,i<2?c:light,i<2?bg(c):'var(--rule)',1.1)+
+      (i<2?rect(256,y-9,w,18,'url(#hachure-'+(i?'green':'blue')+')'):'')+'</g>';
+    s+=num(671,y,fmt(bpb,4),17,c,650)+num(775,y,i===1?'基准':(delta>0?'+':'')+fmt(delta,4),16,delta<0?green:c,600);
+  });
+  return s+txt(418,570,'M4 → M5    15.56M → 14.16M（−9% 参数）    2.5550 → 2.3998（−0.1552 BPB）',17.5,green,660);
+}
+const scenes=[embedding,normalization,grouped,pressure,rotary,fused,swiglu,scoreboard];
+const copy=[
+  ['Embedding 入口','词向量 + 位置表','纯词向量','位置交给后面的 RoPE，入口只查词表，训练时也保留每一维。'],
+  ['Pre-RMSNorm','LayerNorm','RMSNorm','用均方根控制向量的整体大小，省掉减均值和加偏置两步。'],
+  ['QKV 投影 + 拆头','MHA 6:6','GQA 6:2','保留 6 种查询角度，让相邻 3 个查询头共读一份 K 和 V，减少投影权重和推理缓存。'],
+  ['逐头 QK-Norm ★ 限压阀','拆头后直算','先归一化','Q、K 长度一起放大会放大点积，逐头稳住它们，能降低注意力过度集中到一个词的风险。'],
+  ['RoPE 旋转编码','绝对位置表','旋转 Q/K','两个词同时向后挪一位，指针一起转，夹角不变，打分仍能反映它们相隔多远。'],
+  ['融合 SDPA','手写路径','FlashAttention','把打分、掩码和加权求和分块放进片上缓存，减少芯片与显存之间的往返。'],
+  ['SwiGLU 门控 FFN','GELU 单路','SiLU 门控','一条支路生成候选特征，另一条按当前输入算出每一维的乘数，决定哪些信号被放大或削弱。'],
+  ['共享 LM Head 与校验','共享词表','再验 Qwen3','输入和输出共用一张权重表，再用官方实现核对每个词的打分与损失，最后比较验证集成绩。']
+];
+// DOM bindings
+function frame(){
+  return '<svg class="frame" viewBox="0 0 150 38" preserveAspectRatio="none" aria-hidden="true">'+box(1,1,148,36,blue,bg(blue),1.25)+'</svg>';
+}
+const icon=d=>'<svg viewBox="0 0 20 20" aria-hidden="true">'+sketchPath(d,'currentColor',1.6)+'</svg>';
+document.querySelectorAll('#cases button').forEach(el=>el.insertAdjacentHTML('afterbegin',frame()));
+$('#prev').insertAdjacentHTML('afterbegin',icon('M13 4 Q10 7 7 10 L13 16'));
+$('#next').insertAdjacentHTML('beforeend',icon('M7 4 Q10 7 13 10 L7 16'));
+$('#reset').insertAdjacentHTML('afterbegin',icon('M4 8 A6.6 6.6 0 1 1 5 15 M3 3 L3 9 L9 8'));
+function controls(){
+  $('#play').innerHTML=frame()+(timer?icon('M7 4V16M13 4V16')+'暂停':icon('M5 3 L16 10 L5 17 Z')+'播放');
+  $('#play').setAttribute('aria-pressed',String(!!timer));
+  $('#prev').disabled=step===1;
+  $('#next').disabled=step===8;
+  $('#progress').innerHTML='<b>'+step+' / 8</b>'+modules[step-1];
+}
+function render(){
+  const focused=document.activeElement?.dataset?.step;
+  m=M5.forward(sample);
+  const [title,oldMethod,newMethod,why]=copy[step-1];
+  $('#title').textContent=step+'. '+title;
+  $('#scale').textContent='M4  '+oldMethod+'  →  M5  '+newMethod;
+  $('#why').textContent=why;
+  document.querySelectorAll('[data-case]').forEach(el=>el.setAttribute('aria-pressed',String(sample===+el.dataset.case)));
+  $('#map').innerHTML=patterns.replaceAll('hachure-','map-')+architecture().replaceAll('hachure-','map-');
+  const scene=$('#scene');
+  scene.setAttribute('viewBox','0 0 836 598');
+  scene.innerHTML=patterns+'<g class="enter">'+scenes[step-1]()+'</g>';
+  controls();
+  if(focused)$('#map [data-step="'+step+'"]')?.focus({preventScroll:true});
+}
+function pause(){clearInterval(timer);timer=null;controls()}
+function go(n){
+  pause();
+  step=Math.max(1,Math.min(8,n));
+  render();
+}
+function play(){
+  if(timer)return pause();
+  if(step===8)go(1);
+  timer=setInterval(()=>{
+    step++;
+    if(step===8)pause();
+    render();
+  },8000);
+  controls();
+}
+document.addEventListener('click',e=>{
+  const el=e.target.closest('button,[role=button]');if(!el)return;
+  if(el.id==='play')return play();
+  if(el.id==='prev')return go(step-1);
+  if(el.id==='next')return go(step+1);
+  if(el.id==='reset'){sample=0;return go(1)}
+  if(el.dataset.step)return go(+el.dataset.step);
+  if(el.dataset.case!==undefined){sample=+el.dataset.case;go(step)}
+});
+document.addEventListener('keydown',e=>{
+  if(e.altKey||e.ctrlKey||e.metaKey)return;
+  if(e.key==='Enter'&&e.target.matches('svg [role=button]')){
+    e.preventDefault();e.target.dispatchEvent(new MouseEvent('click',{bubbles:true}));return;
+  }
+  if(e.key===' '){e.preventDefault();if(!e.repeat)play()}
+  if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();go(step+(e.key==='ArrowRight'?1:-1))}
+  if(/^[1-8]$/.test(e.key)){e.preventDefault();go(+e.key)}
+});
+render();
+</script>
+</body>
+</html>

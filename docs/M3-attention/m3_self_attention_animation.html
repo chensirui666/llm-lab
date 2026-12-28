@@ -1,0 +1,682 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>M3 · 因果多头自注意力</title>
+<style>
+:root {
+  --hand:"Virgil","Excalifont","Segoe Print","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  --mono:"SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace;
+  --light-paper:#fdfdfc;--light-ink:#16191f;--light-muted:#59616d;
+  --paper:var(--color-background-primary,var(--background,var(--light-paper)));
+  --ink:var(--color-text-primary,var(--foreground,var(--light-ink)));
+  --muted:var(--color-text-secondary,var(--muted-foreground,var(--light-muted)));
+  --line:color-mix(in srgb,var(--ink) 31%,var(--paper));
+  --rule:color-mix(in srgb,var(--ink) 15%,var(--paper));
+  --dots:color-mix(in srgb,var(--ink) 7%,transparent);
+  --q:#1971c2;--k:#c26506;--v:#0b875b;--m:#d6334c;--o:#6741d9;
+  color-scheme:light;
+}
+:root[data-dark] {
+  --light-paper:#16191f;--light-ink:#f2f3f5;--light-muted:#b5bbc5;
+  --q:#74c0fc;--k:#ffc078;--v:#63e6be;--m:#ff8787;--o:#b197fc;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+body,html{margin:0;width:100%;height:100%;overflow:hidden}
+body{
+  color:var(--ink);background:radial-gradient(circle,var(--dots) .86px,transparent 1.04px) 0 0/20px 20px,var(--paper);
+  font:500 clamp(13px,1.16vw,17px)/1.35 var(--hand);font-variant-numeric:tabular-nums;
+  -webkit-font-smoothing:antialiased
+}
+main{width:min(94vw,1480px);height:100%;height:100dvh;margin:auto;display:grid;
+ grid-template-rows:clamp(44px,7.1vh,72px) clamp(51px,8vh,86px) auto minmax(0,1fr) clamp(52px,8.5vh,84px)}
+header,nav,footer,#selectors,.group,#options,.actions,.brand,button,.endpoint{display:flex;align-items:center}
+header,footer{justify-content:space-between}
+.brand{gap:.75em;font-size:1.08em;font-weight:680}
+.brand b{color:var(--muted);font:600 .85em var(--mono);border-right:1px solid var(--line);padding-right:.9em}
+#selectors{gap:1.7em}
+.group{gap:.2em}
+.group>span{color:var(--muted);margin-right:.4em}
+.mono,.group,svg .num{font-family:var(--mono);font-variant-numeric:tabular-nums;letter-spacing:-.025em}
+button{border:0;background:none;font:inherit;color:inherit;cursor:pointer;justify-content:center;gap:.38em;padding:0;white-space:nowrap;position:relative;-webkit-tap-highlight-color:transparent}
+button:hover:not(:disabled),[role=button]:hover{background:color-mix(in srgb,currentColor 6%,transparent)}
+button:focus-visible,[role=button]:focus-visible{outline:2px dashed var(--q);outline-offset:2px}
+button:disabled{color:var(--line);cursor:default}
+.group button{min-width:2.15em;height:1.86em;padding:0 .45em;border-radius:4px;color:var(--muted)}
+.group button[aria-pressed=true]{font-weight:700;color:var(--ink);background:color-mix(in srgb,currentColor 7%,var(--paper))}
+#heads button[aria-pressed=true]{color:var(--o)}
+.frame{position:absolute;inset:0;width:100%;height:100%;overflow:visible;color:inherit;pointer-events:none}
+nav{gap:clamp(3px,.6vw,12px);justify-content:space-between;border-block:1px solid var(--rule);font-size:clamp(12px,1.15vw,18px)}
+nav button{height:2.5em;padding:0 .65em;color:var(--muted);border-radius:.25em}
+nav button[aria-current]{font-weight:660;color:var(--ink);background:color-mix(in srgb,currentColor 4%,var(--paper))}
+nav button strong{font:inherit;font-size:1.17em}
+nav .arrow{width:2.2vw;min-width:12px;max-width:40px;flex-shrink:1;color:var(--muted)}
+.endpoint{flex-direction:column;gap:.05em;font:600 1.1em var(--mono);padding:0 .16em}
+.endpoint small{font-size:.74em;color:var(--muted);font-weight:500}
+.endpoint:last-of-type{color:var(--o)}
+.divider{border-left:1px dashed var(--line);height:56%;margin:0 .7em}
+#intro{text-align:center;padding:clamp(11px,2.7vh,34px) 0 clamp(6px,1.2vh,14px)}
+h1,p{margin:0;white-space:nowrap}
+h1{font-size:clamp(22px,min(2.48vw,4.3vh),40px);font-weight:710;letter-spacing:.01em}
+p{margin-top:.38em;font-size:clamp(14px,1.3vw,21px);color:var(--muted)}
+.q{color:var(--q)}.k{color:var(--k)}.v{color:var(--v)}.o{color:var(--o)}.m{color:var(--m)}
+#options{justify-content:center;gap:1.5em;margin-top:clamp(7px,1.45vh,18px);font-size:.93em}
+[hidden]{display:none!important}
+#role{color:var(--o);margin-left:-.75em;font-weight:600;width:5em;white-space:nowrap;text-align:left}
+#mask{color:var(--muted);gap:.58em;border-left:1px solid var(--rule);padding:.28em 0 .28em 1.5em}
+#mask b{font:600 1em var(--mono);min-width:2em;text-align:left}
+#mask i{display:block;background:var(--line);width:1.92em;padding:.15em;border-radius:1em}
+#mask i::before{content:"";display:block;border-radius:50%;background:var(--paper);width:.76em;height:.76em;transition:transform .18s}
+#mask[aria-pressed=true] i{background:var(--m)}
+#mask[aria-pressed=true] i::before{transform:translateX(.86em)}
+#mask[aria-pressed=true] b{color:var(--m)}
+#stage{min-height:0;min-width:0;position:relative}
+#scene{position:absolute;inset:0;width:100%;height:100%;display:block;overflow:visible;user-select:none}
+#scene [role=button]{cursor:pointer}
+#scene .hit{fill:transparent;stroke:none}
+#scene [role=button]:hover .hit{fill:var(--ink);fill-opacity:.04}
+#scene .num{font-weight:500}
+#scene .flow{animation:show-path .54s ease-out backwards}
+#scene .focus{animation:ink-in .27s ease-out}
+#scene.enter{animation:enter .34s ease-out}
+@keyframes enter{from{opacity:.1;transform:translateY(4px)}}
+@keyframes show-path{from{stroke-dasharray:1;stroke-dashoffset:1}to{stroke-dasharray:1;stroke-dashoffset:0}}
+@keyframes ink-in{from{opacity:.25}}
+footer{border-top:1px solid var(--rule);position:relative;color:var(--muted)}
+.actions{position:absolute;left:50%;transform:translateX(-50%);gap:1.3em;color:var(--ink)}
+.actions button{height:2.4em;padding:0 .85em;border-radius:.3em;font-weight:600}
+.actions svg:not(.frame){width:1.08em;height:1.08em}
+#progress{font:500 1em var(--mono)}#progress b{color:var(--ink)}#progress span{font:500 .86em var(--hand);margin-left:1.25em}
+#keyboard{font-size:.83em;letter-spacing:.03em}
+@media(max-width:1050px){
+ main{width:96vw}nav{gap:.36vw}nav button{padding:0 .4em}.divider{margin:0 .32em}nav .arrow{width:1.65vw}
+ #intro{padding-top:2.25vh}.actions{gap:.7em}#selectors{gap:1.25em}
+}
+@media(max-width:850px){
+ nav button{padding:0 .29em;gap:.23em}nav .arrow{width:1.45vw}.divider{margin:0 .22em}
+ .actions{gap:.42em}#keyboard{font-size:.8em}#options{font-size:1em}
+}
+@media(max-width:760px){
+ main{width:96vw;grid-template-rows:44px 78px auto minmax(0,1fr) 50px}
+ nav{display:grid;grid-template-columns:repeat(4,1fr);padding:.38em 0}
+ nav .arrow,.divider,#keyboard,.brand b{display:none}
+ h1{font-size:clamp(16px,3.7vw,23px)}p{font-size:clamp(11px,2.3vw,14px);white-space:normal;text-wrap:balance}
+ #selectors,.group,#options{gap:.18em}.group button{min-width:1.85em;padding:0 .25em}
+ #role{margin-left:.3em;font-size:.89em}#mask{padding-left:.6em;font-size:.9em}.brand{font-size:1em}.actions{gap:.2em}
+ #selectors{font-size:.88em;gap:.8em}#heads{font-size:.88em}.actions button{padding:0 .5em}
+}
+@media(max-width:490px){.brand{font-size:.9em}#heads>span,#progress,#mask i,#role{display:none}#options{gap:.5em}#selectors{gap:.2em}.group>span{margin-right:.08em}}
+@media(max-height:590px) and (min-width:761px){main{grid-template-rows:34px 38px auto minmax(0,1fr) 40px}#intro{padding:4px}h1{font-size:20px}p{font-size:13px;margin-top:.12em}#options{margin-top:4px}nav button{height:2.05em}}
+@media(prefers-reduced-motion:reduce){*,*::before{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="brand"><b>M3</b>因果多头自注意力</div>
+    <div id="selectors">
+      <div class="group" id="samples" role="group" aria-label="切换样本"></div>
+      <div class="group" id="lengths" role="group" aria-label="序列长度"></div>
+    </div>
+  </header>
+  <nav id="steps" aria-label="自注意力计算路径"></nav>
+  <section id="intro" aria-live="polite">
+    <h1 id="title"></h1><p id="why"></p>
+    <div id="options" hidden>
+      <div class="group" id="heads" role="group" aria-label="选择注意力头"></div>
+      <span id="role"></span>
+      <button id="mask" hidden>因果遮罩<i></i><b></b></button>
+    </div>
+  </section>
+  <section id="stage" aria-label="交互式矩阵示意图">
+    <svg id="scene" xmlns="http://www.w3.org/2000/svg" role="group" aria-labelledby="title why"></svg>
+  </section>
+  <footer>
+    <span id="progress"></span>
+    <div class="actions">
+      <button id="prev"></button><button id="play"></button><button id="next"></button>
+    </div>
+    <span id="keyboard"><span class="mono">← →</span> 切步　<span class="mono">Space</span> 播放 / 暂停</span>
+  </footer>
+</main>
+<script id="engine">globalThis.M3 = (() => {
+  'use strict';
+  const D = 768, H = 8, d = D / H, scale = Math.sqrt(d);
+  const tokens = [['猫','昨晚','抓','鱼','了'], ['我','刚才','写','完','了']];
+  const roles = ['主语施事','时间线索','动作','宾语或结果','自身','紧邻前词','主语与动作','近期上下文'];
+  const rows = (n, fn) => Array.from({length:n}, (_, i) => fn(i));
+  function vector(n, fn) {
+    const x = new Float64Array(n);
+    for (let i = 0; i < n; ++i) x[i] = fn(i);
+    return x;
+  }
+
+  // 教学用参数，未训练。用 DCT-IV 正交基分别编码公共特征、角色、位置和词。
+  // 每条基向量的平方范数为 n。乘以固定符号与重排坐标均保留正交性。
+  const cosine = (n, i, k) => Math.SQRT2 * Math.cos(Math.PI / n * (i + .5) * (k + .5));
+  function sign(i, salt) {
+    const z = Math.imul(i + 17, 0x9e3779b1 ^ Math.imul(salt, 0x85ebca6b));
+    return (z ^ (z << 13) ^ (z << 19)) < 0 ? -1 : 1;
+  }
+  const basis = rows(20, k => vector(D, i => cosine(D, (251*i + 47) % D, 23*k + 11)));
+  const common = basis[0], role = basis.slice(1,6), pos = basis.slice(6,11);
+  const lexicon = [...new Set(tokens.flat())];
+  function embed(b, t) {
+    const word = basis[11 + lexicon.indexOf(tokens[b][t])];
+    return vector(D, i => .4*common[i] + .5*role[t][i] + .5*pos[t][i] + .58*word[i]);
+  }
+
+  // 四个稠密投影使用不同的正交变换。Q/K 叠加语义方向，V/O 保留完整维度。
+  function dense(salt, gain) {
+    return rows(D, i => {
+      const a = sign(i, salt) * gain / Math.sqrt(D);
+      return vector(D, j => a * cosine(D, i, (j*137 + salt*97) % D));
+    });
+  }
+  const WQ = dense(1, .22), WK = dense(2, .22), WV = dense(3, 1), WO = dense(4, 1);
+  // 将输入的一条正交方向投影到头内的一条方向。只改 W，不改任何注意力分数。
+  function couple(W, h, input, axis, gain) {
+    const dir = vector(d, j => cosine(d, (j*37 + 13*h) % d, 7*axis + 3*h + 1));
+    for (let i = 0; i < D; ++i) {
+      const a = gain * input[i] / D;
+      for (let j = 0; j < d; ++j) W[i][h*d+j] += a * dir[j];
+    }
+  }
+  for (let h = 0; h < H; ++h) {
+    if (h === 4 || h === 5) {
+      // 对齐同一位置，或将查询方向向前错开一个位置。
+      for (let t = 0; t < 5; ++t) {
+        couple(WK, h, pos[t], t, .92);
+        couple(WQ, h, pos[t], Math.max(0, t - (h-4)), .92);
+      }
+    } else {
+      couple(WQ, h, common, 0, 1.05);
+      if (h < 4) couple(WK, h, role[h], 0, h < 2 ? .82 : .96);
+      if (h === 6) {
+        couple(WK, h, role[0], 0, .65);
+        couple(WK, h, role[2], 0, .80);
+      }
+      if (h === 7) for (let t = 0; t < 5; ++t) couple(WK, h, pos[t], 0, (t-2)*.33);
+    }
+  }
+
+  function multiply(A, B) {
+    return A.map(row => {
+      const y = new Float64Array(B[0].length);
+      for (let k = 0; k < row.length; ++k) {
+        const a = row[k], v = B[k];
+        for (let j = 0; j < y.length; ++j) y[j] += a * v[j];
+      }
+      return y;
+    });
+  }
+  function softmax(row) {
+    const max = Math.max(...row);
+    const e = row.map(x => Math.exp(x - max));
+    const sum = e.reduce((s, x) => s + x, 0);
+    return e.map(x => x / sum);
+  }
+  // 仅展示时分配 1000 个 0.1% 单位；实际乘 V 始终使用未取整的 weights。
+  function percentOf(row) {
+    const units = row.map(x => Math.floor(x * 1000));
+    const rest = 1000 - units.reduce((s, x) => s+x, 0);
+    const ranks = rows(row.length, i => i);
+    const remainder = i => row[i]*1000 - units[i];
+    ranks.sort((i,j) => remainder(j) - remainder(i));
+    for (let k = 0; k < rest; ++k) ++units[ranks[k]];
+    return units.map(n => n / 10);
+  }
+  function attend(Q, K, V, mask, offset) {
+    const heads = rows(H, h => {
+      const split = matrix => matrix.map(x => x.subarray(h*d, (h+1)*d));
+      const q = split(Q), k = split(K), v = split(V);
+      const raw = q.map(x => vector(k.length, j => {
+        let dot = 0;
+        for (let i = 0; i < d; ++i) dot += x[i] * k[j][i];
+        return dot / scale;
+      }));
+      const scores = raw.map((row, i) => row.map((s, j) => mask && j > i+offset ? -Infinity : s));
+      const weights = scores.map(softmax);
+      return {Q:q, K:k, V:v, raw, scores, weights, percent:weights.map(percentOf), out:multiply(weights,v)};
+    });
+    const concat = rows(Q.length, i => {
+      const x = new Float64Array(D);
+      heads.forEach((head, h) => x.set(head.out[i], h*d));
+      return x;
+    });
+    return {heads, concat, Y:multiply(concat, WO)};
+  }
+  function validate(b, T) {
+    if (!Number.isInteger(b) || !tokens[b] || !Number.isInteger(T) || T < 1 || T > tokens[b].length)
+      throw new RangeError('样本或序列长度超出示例范围');
+  }
+  function forward(b, T, mask = true) {
+    validate(b,T);
+    const X = rows(T, t => embed(b,t));
+    const Q = multiply(X,WQ), K = multiply(X,WK), V = multiply(X,WV);
+    return {X, Q, K, V, ...attend(Q,K,V,mask,0)};
+  }
+  function cache(b, T) {
+    validate(b,T);
+    validate(b,T+1);
+    // Prefill 后只取历史 K、V。解码只投影新词，用 1 行 Q 查询拼好的 T+1 行 K/V。
+    const {K:pastK, V:pastV} = forward(b,T);
+    const next = [embed(b,T)];
+    const q = multiply(next,WQ);
+    const k = pastK.concat(multiply(next,WK)), v = pastV.concat(multiply(next,WV));
+    const incremental = attend(q,k,v,true,T).Y[0];
+    // 独立重算作对照，不参与增量路径。
+    const full = forward(b,T+1);
+    let error = 0;
+    for (let j = 0; j < D; ++j) error = Math.max(error, Math.abs(incremental[j] - full.Y[T][j]));
+    return {full, incremental, error};
+  }
+  return {tokens,roles,WQ,WK,WV,WO,forward,cache};
+})();
+</script>
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const state = {step:1,b:0,T:4,h:0,row:2,col:0,mask:true,playing:false};
+const range = n => Array.from({length:n},(_,i)=>i);
+const each = (n,draw) => range(n).map(draw).join('');
+const ink='var(--ink)',muted='var(--muted)',line='var(--line)',paper='var(--paper)',
+      q='var(--q)',k='var(--k)',v='var(--v)',m='var(--m)',o='var(--o)';
+const shades=[q,k,v], names=['Q','K','V'];
+const clr = (c,n=8) => 'color-mix(in srgb,'+c+' '+n+'%,'+paper+')';
+const fmt=(x,d=2)=>x.toFixed(d).replace(/^-0\.00$/,'0.00').replace('-','−');
+const vec=(a,short=false)=>'['+fmt(a[0])+', '+(short?'':fmt(a[1])+', ')+'…, '+fmt(a.at(-1))+']';
+const pct=x=>x.toFixed(1)+'%';
+const sub=i=>'₀₁₂₃₄₅₆₇₈₉'[i];
+let H=530,zoom=1,compact=false,tokens,model,head,timer;
+
+// Host colors take precedence, including in an embedded viewer with a different OS theme.
+const preference=matchMedia('(prefers-color-scheme: dark)');
+function theme(){
+  const root=document.documentElement,css=getComputedStyle(root);
+  let dark=preference.matches;
+  if(css.getPropertyValue('--color-background-primary')||css.getPropertyValue('--background')){
+    const ctx=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
+    ctx.fillStyle=getComputedStyle(document.body).backgroundColor;ctx.fillRect(0,0,1,1);
+    const rgb=ctx.getImageData(0,0,1,1).data;
+    if(rgb?.length>=3 && rgb[3]!==0)dark=rgb[0]*.299+rgb[1]*.587+rgb[2]*.114<135;
+  }
+  root.toggleAttribute('data-dark',dark);
+}
+theme();preference.addEventListener('change',theme);
+new MutationObserver(theme).observe(document.documentElement,{attributes:true,attributeFilter:['class','style','data-theme']});
+
+// A repeatable pencil stroke. The perturbation stays below two viewBox units.
+function stroke(x,y,X,Y,phase=0){
+  const dx=X-x,dy=Y-y,len=Math.hypot(dx,dy)||1;
+  const noise=t=>Math.sin(x*.17+y*.27+X*.31+Y*.37+phase*11+t)*Math.min(2.55,len*.022);
+  const p=(r,t)=>[(x+r*dx-noise(t)*dy/len).toFixed(2),(y+r*dy+noise(t)*dx/len).toFixed(2)].join(' ');
+  return 'M'+x+' '+y+' C'+p(.28,2)+' '+p(.69,5)+' '+X+' '+Y;
+}
+function path(d,c=ink,w=1.5,attrs=''){
+  return '<path d="'+d+'" fill="none" stroke="'+c+'" stroke-width="'+w+'" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke" '+attrs+'/>';
+}
+function rule(x,y,X,Y,c=line,w=1.05,dash=''){
+  return path(stroke(x,y,X,Y),c,w,dash?'stroke-dasharray="'+dash+'"':'');
+}
+function rect(x,y,w,h,fill,extra=''){
+  return '<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" fill="'+fill+'" '+extra+'/>';
+}
+function outline(x,y,w,h,c=ink,weight=1.55){
+  const edge=i=>stroke(x,y,x+w,y,i)+stroke(x+w,y,x+w,y+h,i)+stroke(x+w,y+h,x,y+h,i)+stroke(x,y+h,x,y,i);
+  return path(edge(0),c,weight)+path(edge(1),c,.77,'opacity=".52" transform="translate(.55 .42)"');
+}
+const box=(x,y,w,h,c,fill=paper,weight)=>rect(x,y,w,h,fill)+outline(x,y,w,h,c,weight);
+function label(x,y,str,size=17,c=ink,bold=500,anchor='middle',code=false){
+  return '<text x="'+x+'" y="'+y+'" text-anchor="'+anchor+'" dominant-baseline="central" font-size="'+(size*zoom)+'" fill="'+c+'" '+(code?'class="num" ':'')+'style="font-weight:'+bold+'">'+str+'</text>';
+}
+const num=(x,y,s,size=17,c=ink,bold=500,anchor='middle')=>label(x,y,s,size,c,bold,anchor,true);
+function tip(x,y,a,c,w=1.65,l=10){
+  const point=t=>[x-l*Math.cos(a+t),y-l*Math.sin(a+t)].join(' ');
+  return path('M'+point(.44)+' Q'+(x-l*.42*Math.cos(a))+' '+(y-l*.42*Math.sin(a))+' '+x+' '+y+' L'+point(-.44),c,w);
+}
+function arrow(x,y,X,Y,c=ink,w=1.55){
+  return path(stroke(x,y,X,Y),c,w,'pathLength="1" class="flow"')+tip(X,Y,Math.atan2(Y-y,X-x),c,w);
+}
+function curve(x,y,X,Y,c,w=1.7,dashed=false){
+  const dx=X-x;
+  return path('M'+x+' '+y+' C'+(x+dx*.43)+' '+y+' '+(X-dx*.33)+' '+Y+' '+X+' '+Y,c,w,
+    dashed?'stroke-dasharray="5 6"':'pathLength="1" class="flow"')+(dashed?'':tip(X,Y,0,c,Math.min(w,2.7),12));
+}
+function brace(x,y,r,c=ink){
+  const mid=(x+r)/2;
+  return path('M'+x+' '+y+' q1 -11 17 -11 Q'+(mid-15)+' '+(y-10)+' '+(mid-10)+' '+(y-13)+' q7 -1 10 -9 q4 9 13 9 Q'+(mid+17)+' '+(y-11)+' '+(r-16)+' '+(y-11)+' q14 0 16 11',c,1.45);
+}
+function action(data,desc,x,y,w,h,active=false){
+  return '<g role="button" tabindex="0" '+data+' aria-label="'+desc+'" aria-pressed="'+active+'"><title>'+desc+'</title>'+rect(x,y,w,h,'transparent','class="hit"')+'</g>';
+}
+function grid(x,y,w,h,rows,cols=1,c=line,dash=''){
+  return each(rows-1,i=>rule(x,y+h*(i+1)/rows,x+w,y+h*(i+1)/rows,c,.95))+
+    each(cols-1,i=>rule(x+w*(i+1)/cols,y,x+w*(i+1)/cols,y+h,c,1.08,dash));
+}
+const defs='<defs><pattern id="hatch" width="9" height="9" patternUnits="userSpaceOnUse"><path d="M-1 1L1 -1M0 9L9 0M8 10L10 8" stroke="var(--m)" stroke-width="1.05" opacity=".38"/></pattern></defs>';
+const masked=(x,y,w,h)=>rect(x,y,w,h,clr(m,4))+rect(x,y,w,h,'url(#hatch)');
+function dimension(x,y,w,text,c=muted){
+  return arrow(x+w/2-57,y,x,y,c,1.12)+arrow(x+w/2+57,y,x+w,y,c,1.12)+num(x+w/2,y,text,16,c,600);
+}
+function formula(parts,y=H-26,size=19){
+  return num(600,y,parts.map(([s,c=ink])=>'<tspan fill="'+c+'">'+s+'</tspan>').join(''),size,ink,600);
+}
+
+function project(){
+  const {b,T}=state, other=1-b;
+  const body=H-53, block=body/3, x=50, w=352, cy=body/2+12;
+  const rh=Math.min(64,(body-166)/T), h=rh*T, y=cy-h/2;
+  let out='';
+  // The exposed tab and right edge belong to the second sample.
+  out+=box(x+23,y-32,w,h,muted,clr(ink,3),1.24);
+  out+=num(x+w-11,y-16,'b'+other,16,muted,600);
+  out+=action('data-b="'+other+'"','查看样本 b'+other,x+89,y-33,w-66,33);
+  out+=action('data-b="'+other+'"','切换到样本 b'+other,x+w,y,23,h-32);
+  out+=box(x,y,w,h,ink)+grid(x,y,w,h,T);
+  out+=label(x,y-62,'输入 X',22,ink,680,'start')+num(x+w,y-62,'(2, '+T+', 768)',17,muted,500,'end');
+  out+=rect(x,y-32,84,34,paper)+rule(x,y-32,x,y,ink,1.5)+rule(x,y-32,x+84,y-32,ink,1.5)+rule(x+84,y-32,x+84,y,ink,1.5);
+  out+=num(x+42,y-16,'b'+b,17,ink,680);
+  out+=each(T,i=>label(x+32,y+rh*(i+.5),tokens[i],18,ink,630)+num(x+65,y+rh*(i+.5),vec(model.X[i]),compact?16:17,ink,500,'start'));
+  out+=dimension(x+62,y+h+25,w-66,'768 维');
+  out+=label(40,cy,T+' 行',15,muted,500,'end');
+  const a=523, mw=178, rx=812, rw=348;
+  const captions=['找什么','有什么标签','携带什么内容'];
+  for(let j=0;j<3;j++){
+    const c=shades[j],name=names[j],top=j*block+8,ty=top+29,th=block-44,mid=ty+th/2;
+    const wh=Math.min(90,th*.87),wy=mid-wh/2;
+    const source=cy+(j-1)*Math.min(43,h*.31);
+    out+=curve(x+w+7,source,a-10,mid,c)+box(a,wy,mw,wh,c,clr(c,4));
+    out+=num(a+mw/2,mid-17,'W<tspan baseline-shift="sub" font-size="72%">'+name+'</tspan>',23,c,680);
+    out+=num(a+mw/2,mid+20,'768 × 768',17,c,550);
+    out+=arrow(a+mw+10,mid,rx-12,mid,c);
+    out+=num(rx,top+7,name,22,c,700,'start')+label(rx+29,top+7,captions[j],17,c,630,'start');
+    out+=num(rx+rw,top+7,'(2, '+T+', 768)',16,muted,500,'end');
+    out+=box(rx,ty,rw,th,c)+grid(rx,ty,rw,th,T,1,clr(c,35));
+    out+=each(T,i=>label(rx+33,ty+th*(i+.5)/T,tokens[i],16,c,620)+num(rx+65,ty+th*(i+.5)/T,vec(model[name][i]),16,ink,500,'start'));
+  }
+  return out+formula([['(T × 768)  ×  (768 × 768)  =  (T × 768)']],H-22,18);
+}
+
+function split(){
+  const {h,T}=state,x=136,w=1016,cw=w/8,top=124,step=(H-top-48)/3,th=step-20;
+  const focus=x+h*cw;
+  let out=brace(x,56,x+w)+formula([['768 列  =  '],['8 个头',o],[' × 96 维']],20,19);
+  out+=each(8,j=>num(x+(j+.5)*cw,78,'H'+j,18,j===h?o:muted,650)+label(x+(j+.5)*cw,103,M3.roles[j],14.5,j===h?o:muted,550));
+  for(let a=0;a<3;a++){
+    const y=top+a*step,c=shades[a],name=names[a];
+    out+=num(43,y+th/2,name,25,c,700);
+    out+=box(x,y,w,th,c)+rect(focus,y,cw,th,clr(o,7));
+    out+=each(T,i=>label(96,y+th*(i+.5)/T,tokens[i],15.5,ink,550));
+    out+=grid(x,y,w,th,T,8,clr(c,40),'6 5');
+    out+=each(8,j=>each(T,i=>num(x+cw*(j+.5),y+th*(i+.5)/T,fmt(model[name][i][96*j])+' …',15,j===h?o:muted,j===h?680:500)));
+  }
+  out+='<g class="focus">'+outline(focus+2,61,cw-4,top+3*step-73,o,2.1)+'</g>';
+  out+=each(8,j=>action('data-head="'+j+'"','查看 H'+j+' · '+M3.roles[j],x+j*cw,59,cw,top+3*step-70,j===h));
+  out+=formula([['H'+h+' 只取 ',o],['Q'+sub(h),q],['、'],['K'+sub(h),k],['、'],['V'+sub(h),v],['　每份 '+T+' × 96'],['　·　点击列切换头',muted]],H-25,17.5);
+  return out;
+}
+function scores(){
+  const {T,h,row:i,col:j,mask}=state, future=mask&&j>i;
+  const x=544,w=474,cw=w/T,y=H*.46,th=H-y-77,rh=th/T,top=41,kh=y-top-32;
+  const qx=123,qw=350,cx=x+cw*(j+.5),cy=y+rh*(i+.5);
+  const Q='Q'+sub(h),K='K'+sub(h);
+  let out=label(qx,top+19,'每格只比较两个词',21,ink,650,'start');
+  out+=num(qx,top+59,Q+' · '+K+'ᵀ / √96',23,ink,600,'start');
+  out+=label(qx,top+97,'点击打分格，沿虚线找回它的行和列',15.5,muted,500,'start');
+  out+=num(x+w+22,top+kh/2-24,K+'ᵀ',24,k,680,'start');
+  out+=label(x+w+22,top+kh/2+5,'转置后',16,k,550,'start');
+  out+=num(x+w+22,top+kh/2+32,'96 × '+T,17,k,550,'start');
+  out+=box(x,top,w,kh,k)+rect(x+j*cw,top,cw,kh,clr(k,11))+grid(x,top,w,kh,1,T,clr(k,50));
+  out+=each(T,a=>{
+    const mid=x+cw*(a+.5),c=a===j?k:muted;
+    const cells=kh>143?[fmt(head.K[a][0]),fmt(head.K[a][1]),'⋮',fmt(head.K[a][95])]:[fmt(head.K[a][0]),'⋮',fmt(head.K[a][95])];
+    return label(mid,top-21,tokens[a],18,a===j?k:ink,a===j?700:550)+each(cells.length,b=>num(mid,top+kh*(b+.5)/cells.length,cells[b],16,c,a===j?630:500));
+  });
+  out+=outline(x+j*cw,top,cw,kh,k,1.8);
+  out+=num(qx,y-24,Q+'  ·  '+T+' × 96',19,q,680,'start');
+  out+=num(x+w+22,y+th/2-12,'S'+sub(h),22,ink,650,'start')+num(x+w+22,y+th/2+18,T+' × '+T,17,muted,500,'start');
+  out+=box(qx,y,qw,th,q)+rect(qx,y+i*rh,qw,rh,clr(q,10))+grid(qx,y,qw,th,T,1,clr(q,45));
+  out+=each(T,a=>label(qx-20,y+rh*(a+.5),tokens[a],18,i===a?q:ink,i===a?700:550,'end')+num(qx+qw/2,y+rh*(a+.5),vec(head.Q[a]),17,i===a?q:muted,i===a?630:500));
+  out+=outline(qx,y+i*rh,qw,rh,q,1.85);
+  out+=rect(x,y,w,th,paper);
+  out+=each(T,a=>each(T,b=>{
+    const xx=x+b*cw,yy=y+a*rh;
+    return (mask&&b>a?masked(xx,yy,cw,rh):'')+
+      (a===i?rect(xx,yy,cw,rh,q,'opacity=".065"'):'')+
+      (b===j?rect(xx,yy,cw,rh,k,'opacity=".085"'):'');
+  }));
+  out+=grid(x,y,w,th,T,T)+outline(x,y,w,th);
+  // The row and column guides meet just inside the selected cell, clear of its value.
+  const tx=cx-cw*.39,ty=cy-rh*.33;
+  out+=rule(qx+qw+4,ty,tx,ty,q,1.55,'5 5')+rule(tx,top+kh+4,tx,ty,k,1.55,'5 5');
+  out+='<circle class="focus" cx="'+tx+'" cy="'+ty+'" r="3.4" fill="'+ink+'"/>';
+  out+=each(T,a=>each(T,b=>{
+    const xx=x+b*cw,yy=y+a*rh,hidden=mask&&b>a,active=a===i&&b===j;
+    const value=hidden?'−∞':fmt(head.raw[a][b]);
+    return num(xx+cw/2,yy+rh/2,value,active?20:17.5,hidden?m:ink,active?720:520)+
+      action('data-cell="'+a+','+b+'"',tokens[a]+' 查询 '+tokens[b]+'，'+value,xx,yy,cw,rh,active);
+  }));
+  out+='<g class="focus" pointer-events="none">'+outline(cx-cw/2+2,cy-rh/2+2,cw-4,rh-4,future?m:ink,2.25)+'</g>';
+  out+=formula([['第 '+(i+1)+' 行 '+Q+'('+tokens[i]+')',q],[' · '],['第 '+(j+1)+' 列 '+K+'ᵀ('+tokens[j]+')',k],[' / √96 = '+fmt(head.raw[i][j])],...(future?[['　未来词 → 盖成 −∞',m]]:[])],H-31,compact?17:19);
+  return out;
+}
+function mix(){
+  const {T,h,row:i,mask}=state;
+  const x=62,w=360,y=H*.23,th=H*.55,rh=th/T,cw=w/T,right=x+w;
+  const vx=536,vw=275,ox=986,ow=200,cy=y+th/2;
+  const weights=head.percent[i],a='Out'+sub(h);
+  let out=num(x+w/2,y-71,'Softmax(S'+sub(h)+')',21,ink,650);
+  out+=num(vx+vw/2,y-71,'V'+sub(h)+'  ·  '+T+' × 96',21,v,650);
+  out+=label(right+43,y-25,'行和',15,muted);
+  out+=rect(x,y,w,th,paper)+rect(x,y+rh*i,w,rh,clr(q,7));
+  out+=each(T,r=>each(T,j=>mask&&j>r?masked(x+cw*j,y+rh*r,cw,rh):''));
+  out+=grid(x,y,w,th,T,T)+outline(x,y,w,th);
+  out+=each(T,j=>label(x+cw*(j+.5),y-26,tokens[j],17.5,ink,600));
+  out+=box(vx,y,vw,th,v)+grid(vx,y,vw,th,T,1,clr(v,52));
+  for(let r=0;r<T;r++){
+    const yy=y+rh*(r+.5),frozen=mask&&r>i;
+    out+=label(x-13,yy,tokens[r],17.5,r===i?q:ink,r===i?700:550,'end');
+    out+=each(T,j=>num(x+cw*(j+.5),yy,pct(head.percent[r][j]),T===4?15.5:17,mask&&j>r?m:r===i?q:ink,r===i?680:500));
+    out+=num(right+44,yy,pct(head.percent[r].reduce((a,b)=>a+b,0)),14.5,r===i?q:muted,r===i?650:500);
+    out+=action('data-row="'+r+'"','查看「'+tokens[r]+'」的加权结果',x-52,y+rh*r,w+135,rh,i===r);
+    out+=label(vx+29,yy,tokens[r],17,v,650)+num(vx+56,yy,vec(head.V[r],true),16.5,ink,500,'start');
+    const dest=cy+(r-(T-1)/2)*14,weight=head.weights[i][r];
+    out+=curve(vx+vw+8,yy,frozen?ox-98:ox-9,frozen?yy:dest,frozen?line:v,frozen?1.45:1.2+weight*6.8,frozen);
+    if(frozen)out+=num(ox-86,yy,'×',24,m,700);
+    // Label the nearly horizontal beginning of the curve, before it converges.
+    out+=num(vx+vw+18,yy+(yy>cy?17:-17)*zoom,pct(weights[r]),16,frozen?m:v,660,'start');
+  }
+  out+='<g pointer-events="none" class="focus">'+outline(x,y+rh*i,w,rh,q,2.05)+'</g>';
+  out+=label(x+w/2,y+th+29,'点击任意一行，查看这个词的输出',15,muted);
+  out+=num(ox+ow/2,cy-68,a+'['+tokens[i]+']',20,o,670);
+  out+=box(ox,cy-40,ow,80,o,clr(o,4))+num(ox+ow/2,cy-13,'['+fmt(head.out[i][0])+', '+fmt(head.out[i][1])+',',16.5,o,600);
+  out+=num(ox+ow/2,cy+14,'…, '+fmt(head.out[i][95])+']',16.5,o,600)+num(ox+ow/2,cy+65,'1 × 96',17,muted);
+  const parts=[[a+'['+tokens[i]+']',o],[' ≈ ']];
+  weights.forEach((n,j)=>{if(j)parts.push([' + ']);parts.push([pct(n)+' × V'+sub(h)+'['+tokens[j]+']',mask&&j>i?m:v]);});
+  return out+formula(parts,H-23,compact?16:18);
+}
+function merge(){
+  const {T,h}=state, x=56,w=612,cw=w/8,y=H*.31,th=H*.43,rh=th/T;
+  const wx=742,ww=122,ox=925,ow=263,cy=y+th/2;
+  let out=formula([['8 × (T × 96)  →  (T × 768)'],['　× W',o],['<tspan baseline-shift="sub" font-size="72%">O</tspan>',o],['  →  (T × 768)']],H*.085-16,20);
+  out+=num(x+w/2,y-91,'Concat  ·  (2, '+T+', 768)',19,ink,620);
+  out+=box(x,y,w,th,ink)+rect(x+h*cw,y,cw,th,clr(o,8))+grid(x,y,w,th,T,8);
+  out+=each(T,i=>label(x-13,y+rh*(i+.5),tokens[i],16,ink,620,'end'));
+  for(let a=0;a<8;a++){
+    const xx=x+a*cw,mid=xx+cw/2,c=a===h?o:muted;
+    out+=num(mid,y-56,'H'+a,17.5,c,680)+num(mid,y-26,(a*96)+'–'+(a*96+95),compact?13.5:14,c,550);
+    out+=each(T,r=>num(mid,y+rh*(r+.5),fmt(model.concat[r][a*96]),15.2,c,a===h?660:500));
+    out+=action('data-head="'+a+'"','查看 H'+a+' 的列范围',xx,y-74,cw,th+74,a===h);
+  }
+  out+='<g class="focus" pointer-events="none">'+outline(x+h*cw+1,y-71,cw-2,th+73,o,1.95)+'</g>';
+  out+=num((x+w+wx)/2,cy,'×',29,ink,600);
+  out+=num(wx+ww/2,y-58,'W<tspan baseline-shift="sub" font-size="72%">O</tspan>',22,o,660);
+  out+=num(wx+ww/2,y-22,'768 × 768',16,muted);
+  out+=box(wx,y,ww,th,o,clr(o,3));
+  const crossed=[3,0,4,1,2];
+  out+=each(5,i=>rule(wx+12,y+th*(i+1)/6,wx+ww-12,y+th*(crossed[i]+1)/6,o,1.2));
+  out+=arrow(wx+ww+9,cy,ox-10,cy,o);
+  out+=num(ox+ow/2,y-39,'Y  ·  (2, '+T+', 768)',19,o,650);
+  out+=box(ox,y,ow,th,o)+grid(ox,y,ow,th,T,1,clr(o,40));
+  out+=each(T,r=>label(ox+28,y+rh*(r+.5),tokens[r],16.5,o,650)+num(ox+53,y+rh*(r+.5),vec(model.Y[r],true),16,ink,500,'start'));
+
+  out+=dimension(x,y+th+33,w,'768 列');
+  out+=formula([['H'+h,o],['  ·  '+T+' × 96  →  '],['第 '+(96*h)+'–'+(96*h+95)+' 列',o],['（从 0 起）　点击表格切换头']],H-28,17.5);
+  return out;
+}
+const stored=new Map();
+function cacheStep(){
+  const {b,T,h}=state,id='kv-'+b+'-'+T;
+  if(!stored.has(id))stored.set(id,M3.cache(b,T));
+  const result=stored.get(id),data=result.full.heads[h],words=M3.tokens[b],n=T+1;
+  const x=62,w=211,kx=390,vx=744,ox=1010,ow=178,top=H*.2,th=H*.59,rh=th/n,cy=top+rh*(T+.5);
+  let out='';
+  function lock(x,y){
+    return path('M'+(x-5)+' '+(y-2)+' v-4 a5 5 0 0 1 10 0 v4',v,1.35)+box(x-8,y-2,16,12,v,clr(v,6),1.18)+rule(x,y+2,x,y+6,v,1.25);
+  }
+  out+=num(x+w/2,top-59,'Q'+sub(h),22,q,680);
+  out+=label(x+w/2,top-25,'历史 Q 用完即弃',16.5,muted,600);
+  out+=num(kx+w/2,top-59,'K'+sub(h)+' 缓存',21,k,660)+num(vx+w/2,top-59,'V'+sub(h)+' 缓存',21,v,660);
+  out+=label(kx+w/2,top-25,'历史 K 直接复用',16,v,590)+label(vx+w/2,top-25,'历史 V 直接复用',16,v,590);
+  out+=label((kx+w+vx)/2,top-25,'新词权重',16,ink,620);
+  out+=box(x,top,w,th,line)+box(kx,top,w,th,v)+box(vx,top,w,th,v);
+  const scoreX=(kx+w+vx)/2;
+  for(let i=0;i<n;i++){
+    const yy=top+rh*(i+.5),fresh=i===T;
+    out+=label(x-14,yy,words[i],17.5,fresh?q:ink,650,'end');
+    for(const [xx,c,a] of [[x,q,'Q'],[kx,k,'K'],[vx,v,'V']]){
+      if(fresh)out+=box(xx,top+T*rh,w,rh,c,clr(c,7),1.85);
+      else if(i>0)out+=rule(xx,top+rh*i,xx+w,top+rh*i,xx===x?line:clr(v,38));
+      const discarded=!fresh&&a==='Q',suffix=fresh?'新 ':'';
+      const token=suffix+a.toLowerCase()+sub(i)+'  '+fmt(data[a][i][0])+' …';
+      out+=num(xx+w/2-(fresh||discarded?0:10),yy,token,16,discarded?line:c,fresh?650:520);
+      if(discarded)out+=rule(xx+29,yy,xx+w-29,yy,muted,1.13);
+      else if(!fresh)out+=lock(xx+w-20,yy);
+    }
+    out+=curve(x+w+7,cy,kx-9,yy,q,1.5);
+    out+=arrow(kx+w+8,yy,scoreX-40,yy,muted,1.12);
+    out+=num(scoreX,yy,pct(data.percent[T][i]),16,ink,640);
+    out+=arrow(scoreX+40,yy,vx-8,yy,v,1.2);
+    const endY=top+th/2+(i-T/2)*14;
+    out+=curve(vx+w+6,yy,ox-7,endY,v,1.1+data.weights[T][i]*4.2);
+  }
+  const mid=top+th/2;
+  out+=num(ox+ow/2,mid-67,'Out'+sub(h)+'['+words[T]+']',19,o,650);
+  out+=box(ox,mid-43,ow,86,o,clr(o,4));
+  out+=num(ox+ow/2,mid-15,'['+fmt(data.out[T][0])+',',18,o,630)+num(ox+ow/2,mid+15,'…, '+fmt(data.out[T][95])+']',16.5,o,600);
+  out+=num(ox+ow/2,mid+69,'1 × 96',16,muted);
+  out+=formula([['新增「'+words[T]+'」',q],['　只算第 '+n+' 行  ·  历史 '+T+' 行 K、V 复用',v]],H-54,17);
+  out+=formula([['合并 8 头、经过 W<tspan baseline-shift="sub" font-size="75%">O</tspan> 后，与全量重算的最大绝对误差  '],[result.error.toFixed(4),o]],H-20,17.5);
+  return out;
+}
+function copy(){
+  const {h,row,T,mask}=state,word=tokens[row];
+  return [
+    ['同一个 X，怎样得到 <span class="q">Q</span>、<span class="k">K</span>、<span class="v">V</span>？','每个词的 768 维向量同时乘三张不同的矩阵，分别得到查询、标签和内容。'],
+    ['把 768 列切成 8 个头','每个头只用自己的 96 列 Q、K、V，独立算一张注意力表。'],
+    ['<span class="q">Q 的一行</span>与<span class="k"> Kᵀ 的一列</span>怎样打分？',mask?'两个 96 维向量点乘后除以 √96，再把未来词的分数盖成 −∞，让它们分不到权重。':'遮罩已关闭，每个词也能看见未来的词。点击上三角，比较遮罩前后的分数。'],
+    ['「'+word+'」从哪些词里取内容？','Softmax 把每行分数变成总和为 100% 的权重，再按比例混合各词的 V。'+(mask?'':'（遮罩已关闭）')],
+    ['把 8 个头拼回去，再混合各列','先按原顺序拼回 768 列，再乘输出矩阵 Wᴏ，让每个输出维度都能用到不同头的信息。'+(mask?'':'（遮罩已关闭）')],
+    ['来了新词「'+M3.tokens[state.b][T]+'」，为什么只缓存 K 和 V？','因果模式下，历史词看不到新词。新词只用自己的 Q 查询全部 '+(T+1)+' 行 K，再加权汇总 V。']
+  ][state.step-1];
+}
+function frame(){
+  return '<svg class="frame" aria-hidden="true" viewBox="0 0 110 38" preserveAspectRatio="none">'+outline(1,1,108,36,'currentColor',1.32)+'</svg>';
+}
+function choices(id,tag,options,value,caption,format){
+  $(id).innerHTML='<span>'+caption+'</span>'+options.map(i=>'<button data-'+tag+'="'+i+'" aria-pressed="'+(i===value)+'">'+format(i)+(i===value?frame():'')+'</button>').join('');
+}
+function navigation(){
+  const labels=['生成 QKV','切 8 头 (96)','Q·Kᵀ + 遮罩','权重 × V','拼回 + W<sub>O</sub>','KV Cache'];
+  const step=i=>'<button data-step="'+i+'" '+(state.step===i?'aria-current="step"':'')+'><strong>'+' ①②③④⑤⑥'[i]+'</strong><span>'+labels[i-1]+'</span>'+(state.step===i?frame():'')+'</button>';
+  const end=t=>'<div class="endpoint">'+t+'<small>(2,T,768)</small></div>';
+  const link='<svg class="arrow" aria-hidden="true" viewBox="0 0 36 16">'+rule(1,8,34,8,'currentColor',1.15)+tip(34,8,0,'currentColor',1.2,8)+'</svg>';
+  $('#steps').innerHTML=end('X')+each(5,i=>link+step(i+1))+link+end('Y')+'<i class="divider"></i>'+step(6);
+  choices('#samples','b',[0,1],state.b,'B = 2',i=>'b'+i);
+  choices('#lengths','t',[2,3,4],state.T,'T =',i=>i);
+  const show=[3,4,6].includes(state.step);
+  $('#options').hidden=!show;
+  if(show)choices('#heads','head',range(8),state.h,'头',i=>'H'+i);
+  $('#role').textContent=M3.roles[state.h];
+  $('#mask').hidden=state.step!==3;
+  $('#mask').setAttribute('aria-pressed',state.mask);
+  $('#mask b').textContent=state.mask?'ON':'OFF';
+}
+function controls(){
+  const icon=d=>'<svg viewBox="0 0 20 20" aria-hidden="true">'+path(d,'currentColor',1.65)+'</svg>';
+  $('#prev').innerHTML=icon('M12 4L6 10L12 16')+'上一步';
+  $('#play').innerHTML=frame()+(state.playing?icon('M7 4V16M13 4V16')+'暂停播放':icon('M5 3L16 10L5 17Z')+'自动播放');
+  $('#play').setAttribute('aria-pressed',state.playing);
+  $('#next').innerHTML='下一步'+icon('M8 4L14 10L8 16');
+  $('#prev').disabled=state.step===1;
+  $('#next').disabled=state.step===6;
+  $('#progress').innerHTML='<b>0'+state.step+'</b> / 06 <span>教学构造，未训练</span>';
+}
+function draw(){
+  const stage=$('#stage').getBoundingClientRect(),svg=$('#scene');
+  H=Math.max(458,Math.min(710,1200*stage.height/stage.width));
+  zoom=Math.max(1,Math.min(1.14,Math.pow(1140/stage.width,.46)));
+  compact=stage.width<900;
+  svg.setAttribute('viewBox','0 0 1200 '+H);
+  svg.innerHTML=defs+[project,split,scores,mix,merge,cacheStep][state.step-1]();
+}
+function render(changed=false){
+  const {b,T,h,mask}=state,id=[b,T,mask].join('-');
+  tokens=M3.tokens[b].slice(0,T);
+  if(!stored.has(id))stored.set(id,M3.forward(b,T,mask));
+  model=stored.get(id);head=model.heads[h];
+  const [title,why]=copy();$('#title').innerHTML=title;$('#why').textContent=why;
+  navigation();controls();draw();
+  if(changed){
+    const svg=$('#scene');svg.classList.remove('enter');void svg.getBoundingClientRect();svg.classList.add('enter');
+  }
+}
+function pause(){
+  clearInterval(timer);state.playing=false;controls();
+}
+function stepTo(step,auto=false){
+  if(!auto||step===6)pause();
+  const prev=state.step;state.step=Math.max(1,Math.min(6,step));render(prev!==state.step);
+}
+function toggle(){
+  if(state.playing){pause();return;}
+  if(state.step===6)stepTo(1);
+  state.playing=true;controls();
+  timer=setInterval(()=>stepTo(state.step+1,true),6500);
+}
+document.addEventListener('click',e=>{
+  const el=e.target.closest('button,[role=button]');if(!el)return;
+  const d=el.dataset;
+  if(el.id==='play')return toggle();
+  if(el.id==='prev')return stepTo(state.step-1);
+  if(el.id==='next')return stepTo(state.step+1);
+  if(d.step)return stepTo(+d.step);
+  pause();
+  if(d.b!==undefined)state.b=+d.b;
+  if(d.t){
+    state.T=+d.t;state.row=Math.min(state.T-1,2);state.col=Math.min(state.col,state.T-1);
+  }
+  if(d.head!==undefined)state.h=+d.head;
+  if(d.cell)[state.row,state.col]=d.cell.split(',').map(Number);
+  if(d.row!==undefined)state.row=+d.row;
+  if(el.id==='mask')state.mask=!state.mask;
+  render();
+});
+document.addEventListener('keydown',e=>{
+  if(e.altKey||e.metaKey||e.ctrlKey)return;
+  if(e.key==='Enter'&&e.target.matches('svg [role=button]')){
+    e.preventDefault();e.target.dispatchEvent(new MouseEvent('click',{bubbles:true}));return;
+  }
+  if(!['ArrowLeft','ArrowRight',' '].includes(e.key))return;
+  e.preventDefault();
+  if(e.key===' '){if(!e.repeat)toggle();}
+  else stepTo(state.step+(e.key==='ArrowRight'?1:-1));
+});
+render(true);
+new ResizeObserver(draw).observe($('#stage'));
+</script>
+</body>
+</html>

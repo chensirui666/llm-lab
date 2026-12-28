@@ -12,7 +12,7 @@
 ```text
 llm-lab/
 ├── configs/        # 模型结构配置 (model/) 与各阶段训练配方 (train/)
-├── src/llm_lab/    # 核心纯 PyTorch 代码库（随 M1~M16 里程碑逐模块填入）
+├── src/llm_lab/    # 核心纯 PyTorch 代码库（随 M1~M22 里程碑逐模块填入）
 │   └── utils/      # 通用底座：设备/精度自动适配、配置快照、日志(JSONL+WandB)、断点续训
 ├── scripts/        # 本地与 Colab 共用的极薄命令行入口
 ├── tests/          # 按里程碑配套的数值单元测试（本地全绿再上 Colab）

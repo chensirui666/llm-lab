@@ -1,0 +1,640 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>M4 | 经典 Transformer Block（Pre-LN）</title>
+<style>
+:root {
+  color-scheme: light;
+
+  /* 字体双轨：手绘亲和体 + 等宽技术体 */
+  --hand: "Excalifont", "Virgil", "Segoe Print", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --mono: "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+
+  /* 纸面与墨水 */
+  --paper: #fdfdfc;                     /* 微暖白板主画布 */
+  --surface: #ffffff;                   /* 局部干净纸片底 */
+  --ink: #1e1e1e;                       /* 主墨水深炭灰 */
+  --muted: #59616d;                     /* 次级说明与坐标文字 */
+  --line: #adb5bd;                      /* 辅助细线 / 虚线区框 */
+  --rule: #e6e8ec;                      /* 极轻隔断线 */
+  --dots: rgba(30, 30, 30, 0.075);      /* 20px 白板点阵 */
+
+  /* Open Color 5 色语义体系：深色墨水描边 / 极浅粉彩底 / Shade-2 焦点填充 */
+  --c-blue: #1971c2;   --bg-blue: #e7f5ff;   --tint-blue: #a5d8ff;   /* 主流程 / 输入 / Query */
+  --c-amber: #c26506;  --bg-amber: #fff9db;  --tint-amber: #ffec99;  /* 状态 / 索引 / Key / 队列 */
+  --c-green: #0b875b;  --bg-green: #ebfbee;  --tint-green: #b2f2bb;  /* 输出 / 命中 / Value / 通过 */
+  --c-red: #d6334c;    --bg-red: #fff5f5;    --tint-red: #ffc9c9;    /* 告警 / 掩码 / 瓶颈 / 裁剪 */
+  --c-purple: #6741d9; --bg-purple: #f3f0ff; --tint-purple: #d0bfff; /* 聚合 / 抽象 / 最终变换 */
+
+  /* 证据物便签（用于展示真实代码片段 / JSON / 原始 Payload） */
+  --artifact-bg: #1e2430;
+  --artifact-ink: #eef2f6;
+}
+
+body {
+  color: var(--ink);
+  background:
+    radial-gradient(circle, var(--dots) 0.9px, transparent 1.05px) 0 0 / 20px 20px,
+    var(--paper);
+  font: 500 clamp(13px, 1.15vw, 17px) / 1.4 var(--hand);
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+
+*{box-sizing:border-box}
+html,body{margin:0;width:100vw;height:100vh;height:100dvh;overflow:hidden}
+main{width:min(95vw,1740px);margin:auto;height:100%;display:grid;grid-template-rows:clamp(44px,7.8vh,78px) 1fr clamp(50px,8vh,80px)}
+header,footer,.brand,nav,#cases,.actions,.heading,button{display:flex;align-items:center}
+header,footer,.heading{justify-content:space-between}
+header{border-bottom:1px solid var(--rule)}
+.brand{gap:.88em;font-weight:660;font-size:1.06em}
+.brand b{padding-right:.95em;border-right:1px solid var(--line);font:600 .95em var(--mono);color:var(--muted)}
+button{border:0;background:none;position:relative;cursor:pointer;font:inherit;color:var(--muted);justify-content:center;gap:.35em;white-space:nowrap;padding:.45em .65em}
+button:hover:enabled,button[aria-pressed=true]{color:var(--c-blue)}
+button[aria-pressed=true]{font-weight:650}
+button:focus-visible,[role=button]:focus-visible{outline:2px dashed var(--c-blue);outline-offset:2px}
+button:disabled{cursor:default;color:var(--line)}
+.frame{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:-1;overflow:visible}
+#cases{gap:1.2em;font-size:.93em}
+#cases button{padding:.45em .9em}
+#cases button:not([aria-pressed=true]) .frame,nav button:not([aria-pressed=true]) .frame{display:none}
+section{min-height:0;display:grid;grid-template-columns:36% 64%;padding:2.1vh 0}
+aside,article,.canvas{position:relative;min-height:0;min-width:0}
+aside{border-right:1px dashed var(--line)}
+article{display:flex;flex-direction:column;padding:1.1vh 1vw 0 3vw}
+.heading{gap:.5em}
+h1,p{margin:0}
+h1{font-size:clamp(20px,min(2.4vw,4vh),36px);font-weight:700;line-height:1.3}
+.m3-link,.m3-link:visited{color:var(--c-blue);fill:var(--c-blue);cursor:pointer;text-decoration:none}
+.m3-link span{color:var(--ink)}
+.m3-link small{font-size:.5em;font-weight:550;white-space:nowrap}
+.m3-link:hover,.m3-link:focus-visible,.m3-link:hover text,.m3-link:focus-visible text{text-decoration:underline;text-underline-offset:.15em}
+.m3-link:focus-visible{outline:2px dashed var(--c-blue);outline-offset:2px}
+#scale{font-size:.86em;color:var(--muted);white-space:nowrap}
+p{margin:.5em 0 .6em;font-size:clamp(13px,1.25vw,19px);color:var(--muted);text-wrap:pretty}
+nav{justify-content:space-between;font-size:clamp(12px,1.06vw,17px);padding:.15em 0 .6em}
+nav button{padding:.42em .45em}
+[hidden]{display:none!important}
+.canvas{flex:1}
+#map,#scene{display:block;position:absolute;inset:0;width:100%;height:100%;user-select:none}
+svg [role=button]{cursor:pointer}
+svg [data-step]:hover text{fill:var(--c-blue)}
+svg .mono,#progress b,.mono{font-family:var(--mono);font-variant-numeric:tabular-nums;letter-spacing:-.015em}
+svg .flow{animation:draw .48s ease-out backwards}
+.enter{animation:ink-in .25s ease-out}
+.measure{animation:extend .45s ease-out backwards}
+.pass{animation:ink-in .36s ease-out backwards}
+.morph .flow{animation:none}
+@keyframes extend{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+.neuron:focus-visible{outline:none}
+.neuron .focus-line{opacity:0;transition:opacity .16s}
+.neuron.hot .focus-line{opacity:1}
+.neuron.hot text{font-weight:700}
+.neuron.hot > text:first-of-type{fill:var(--c-blue)}
+.neuron.hot .trace{stroke:var(--c-blue);stroke-width:2}
+.neuron.hot .dot{stroke:var(--c-blue);stroke-width:3}
+@keyframes draw{from{stroke-dasharray:1;stroke-dashoffset:1}to{stroke-dasharray:1;stroke-dashoffset:0}}
+@keyframes ink-in{from{opacity:.2}}
+footer{position:relative;border-top:1px solid var(--rule);color:var(--muted)}
+#progress{display:flex;gap:1em;align-items:center;font-size:.97em}
+#progress b{color:var(--ink);font-size:1.05em}
+.actions{position:absolute;left:50%;transform:translateX(-50%);gap:1em}
+.actions button{color:var(--ink);font-weight:600;padding:.52em .8em}
+.actions button:disabled{color:var(--line)}
+.actions svg:not(.frame){width:1.05em;height:1.05em}
+#play{color:var(--c-blue);min-width:6em}
+#reset{color:var(--muted);font-weight:500}
+#keys{font-size:.78em}
+@media(max-width:1050px){
+  main{width:97vw}article{padding-left:2vw}.actions{gap:.2em}#cases{gap:.4em}
+  #keys{font-size:.7em}nav{font-size:1.1vw}#scale{font-size:.77em}
+}
+@media(max-width:850px){
+  #keys{display:none}#cases button{padding:.4em}.brand{font-size:.9em}#cases{font-size:.83em}
+  .heading{flex-wrap:wrap}#scale{font-size:.8em}nav{flex-wrap:wrap;font-size:1.5vw}nav button{width:50%}
+}
+@media(max-width:680px) and (orientation:portrait){
+  main{grid-template-rows:auto 1fr 44px}header{flex-direction:column;gap:.5vh;padding:.8vh 0}
+  section{padding:.6vh 0}article{padding:1vh 1vw 0 1.5vw}
+  #progress{font-size:.8em;gap:.35em}.actions{left:auto;right:0;transform:none;font-size:.85em}
+  .actions button{padding:.4em}nav{font-size:1.86vw}h1{font-size:3.7vw}p{font-size:2.8vw}#scale{font-size:2.5vw}
+}
+@media(max-height:550px) and (orientation:landscape){
+  main{grid-template-rows:32px 1fr 36px}section{padding:.5vh 0}article{padding-top:0}
+  h1{font-size:17px}p{font-size:11px;margin:.15em 0}nav{font-size:1.1vw;flex-wrap:nowrap;padding:0}
+  nav button{width:auto}.heading{flex-wrap:nowrap}#scale{font-size:9px}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="brand"><b>M4</b>经典 Transformer Block（Pre-LN）</div>
+    <div role="group" id="cases" aria-label="切换案例">
+      <button data-case="0">案例 1：“中国的首都是”</button>
+      <button data-case="1">案例 2：“小船靠近了岸边”</button>
+    </div>
+  </header>
+  <section>
+    <aside aria-label="选择模块"><svg id="map" role="group" aria-label="GPTClassicBlock 结构" viewBox="0 0 432 660"></svg></aside>
+    <article>
+      <div aria-live="polite">
+        <div class="heading"><h1 id="title"></h1><span id="scale">4 维微缩演示 ≈ 384 维</span></div>
+        <p id="why"></p>
+      </div>
+      <nav id="tabs" aria-label="FFN 分解" hidden>
+        <button data-tab="0">全景三段流</button>
+        <button data-tab="1">① 升维探测 W_up</button>
+        <button data-tab="2">② GELU 非线性开关</button>
+        <button data-tab="3">③ 降维抽屉输出 W_down</button>
+      </nav>
+      <div class="canvas"><svg id="scene" role="group" aria-labelledby="title why"></svg></div>
+    </article>
+  </section>
+  <footer>
+    <div id="progress"></div>
+    <div class="actions">
+      <button id="prev">上一步</button><button id="play">播放</button>
+      <button id="next">下一步</button><button id="reset">复位</button>
+    </div>
+    <span id="keys">← / → 切步 · Space 播放 · 点左侧模块直达</span>
+  </footer>
+</main>
+<script id="engine">
+globalThis.M4 = (() => {
+  'use strict';
+  // 微缩推理样例。两组输入共用所有参数，省略 dropout，单头 W_O 为单位阵。
+  const cases = [
+    {tokens:['中国','的','首都','是'], answer:'北京', X:[[4,0,2,-1],[1,3,2,4],[5,1,4,0],[4.8,1.2,3.6,-1.2]]},
+    {tokens:['小船','靠近','了','岸边'], answer:'下船', X:[[1,3,-2,4],[0,4,2,3],[3,1,4,2],[-.8,4.4,.8,5.2]]}
+  ];
+  const sum = a => a.reduce((s,v)=>s+v,0);
+  const dot = (a,b) => sum(a.map((v,i)=>v*b[i]));
+  const add = (a,b) => a.map((v,i)=>v+b[i]);
+  const scale = (a,k) => a.map(v=>v*k);
+  const mix = (rows,w) => rows[0].map((_,d)=>sum(rows.map((r,i)=>r[d]*w[i])));
+  const eps=1e-5, gamma=[1,1,1,1], beta=[0,0,0,0];
+  function norm(x){
+    const mu=sum(x)/x.length;
+    const variance=sum(x.map(v=>(v-mu)**2))/x.length;
+    const sigma=Math.sqrt(variance), hat=x.map(v=>(v-mu)/Math.sqrt(variance+eps));
+    return {mu,variance,sigma,hat,out:hat.map((v,i)=>v*gamma[i]+beta[i])};
+  }
+  function softmax(scores){
+    const exps=scores.map(v=>Math.exp(v-Math.max(...scores)));
+    return scale(exps,1/sum(exps));
+  }
+  const gelu = z => .5*z*(1+Math.tanh(Math.sqrt(2/Math.PI)*(z+.044715*z**3)));
+  // W_up 按输入维 × 神经元存储，W_down 按神经元 × 输出维存储。
+  const W_up = [[1.07,-0.53,0.8,-0.14,-1.06,0.44,-0.52,0.45],
+                [-0.16,0.59,-0.48,-0.3,0.21,-0.22,0.62,0.14],
+                [0.39,-0.67,0.55,0.15,-0.57,0.41,-0.31,-0.18],
+                [-0.66,0.84,-0.89,-0.26,0.72,-0.42,0.9,-0.08]],
+        b1 = [0.57,-0.3,-0.47,-1.87,0.39,0.02,-0.89,-2.38];
+  const W_down = [[.62,-.21,.35,-.05],[-.14,.52,-.27,.22],[.32,.05,.23,-.37],
+                  [.17,-.31,.4,.06],[-.26,.33,-.09,.44],[.08,.14,.37,-.22],
+                  [-.21,.2,.11,.39],[.15,.24,-.36,.16]];
+  const b2=[.04,-.02,.03,.01];
+  function forward(caseIndex=0,geluEnabled=true){
+    const {tokens,answer,X}=cases[caseIndex], t=X.length-1, x=X[t];
+    const normalized=X.map(norm), ln1=normalized[t], x_ln1=ln1.out;
+    const V=normalized.map(r=>r.out);
+    const Q=V.map(v=>scale(v,.6)), K=V.map(v=>scale(v,.9));
+    const scores=K.slice(0,t+1).map(k=>dot(Q[t],k)/Math.sqrt(k.length));
+    const weights=softmax(scores), delta_attn=mix(V,weights), x1=add(x,delta_attn);
+    const ln2=norm(x1), x_ln2=ln2.out;
+    const z=add(mix(W_up,x_ln2),b1), h=geluEnabled?z.map(gelu):z.slice();
+    const contributions=W_down.map((row,i)=>scale(row,h[i]));
+    const delta_ffn=add(mix(W_down,h),b2), x_out=add(x1,delta_ffn);
+    return {tokens,answer,X,t,x,ln1,x_ln1,Q,K,V,scores,weights,delta_attn,x1,ln2,x_ln2,z,h,contributions,delta_ffn,x_out};
+  }
+  return {cases,eps,gamma,beta,W_up,W_down,b1,b2,norm,gelu,forward};
+})();
+</script>
+<script>
+'use strict';
+// 1. 确定性手绘线段（三次贝塞尔微抖动，幅度 <= 2.4）
+function sketchStroke(x, y, X, Y, phase = 0) {
+  const dx = X - x, dy = Y - y, len = Math.hypot(dx, dy) || 1;
+  const jitter = t => Math.sin(x * 0.17 + y * 0.27 + X * 0.31 + Y * 0.37 + phase * 11 + t) * Math.min(2.4, len * 0.02);
+  const pt = (r, t) => `${(x + r * dx - jitter(t) * dy / len).toFixed(2)} ${(y + r * dy + jitter(t) * dx / len).toFixed(2)}`;
+  return `M${x} ${y} C${pt(0.28, 2)} ${pt(0.69, 5)} ${X} ${Y}`;
+}
+
+function sketchPath(d, color = 'var(--ink)', width = 1.6, attrs = '') {
+  return `<path d="${d}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" ${attrs}/>`;
+}
+
+// 2. 双遍铅笔边框矩形（支持实线节点 & 虚线分区）
+function sketchBox(x, y, w, h, { stroke = 'var(--ink)', fill = 'var(--surface)', width = 1.6, dashed = false } = {}) {
+  const edges = p =>
+    sketchStroke(x, y, x + w, y, p) +
+    sketchStroke(x + w, y, x + w, y + h, p) +
+    sketchStroke(x + w, y + h, x, y + h, p) +
+    sketchStroke(x, y + h, x, y, p);
+  const bg = fill === 'none' ? '' : `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" fill="${fill}"/>`;
+  if (dashed) {
+    return bg + sketchPath(edges(0), stroke, Math.min(width, 1.3), 'stroke-dasharray="6 5"');
+  }
+  return bg + sketchPath(edges(0), stroke, width) +
+    sketchPath(edges(1), stroke, width * 0.48, 'opacity="0.45" transform="translate(0.55 0.42)"');
+}
+
+// 3. 手绘箭头（带流式生长动画 class="flow"）
+function sketchTip(x, y, angle, color = 'var(--ink)', width = 1.6, len = 10) {
+  const p = da => `${(x - len * Math.cos(angle + da)).toFixed(2)} ${(y - len * Math.sin(angle + da)).toFixed(2)}`;
+  return sketchPath(`M${p(0.44)} Q${(x - len * 0.42 * Math.cos(angle)).toFixed(2)} ${(y - len * 0.42 * Math.sin(angle)).toFixed(2)} ${x} ${y} L${p(-0.44)}`, color, width);
+}
+
+function sketchArrow(x, y, X, Y, { color = 'var(--ink)', width = 1.6, dashed = false } = {}) {
+  const attrs = dashed ? 'stroke-dasharray="5 5"' : 'pathLength="1" class="flow"';
+  return sketchPath(sketchStroke(x, y, X, Y), color, width, attrs) + sketchTip(X, Y, Math.atan2(Y - y, X - x), color, width);
+}
+
+const $ = s=>document.querySelector(s);
+const blue='var(--c-blue)', green='var(--c-green)', red='var(--c-red)', purple='var(--c-purple)',
+      ink='var(--ink)', gray='var(--muted)', light='var(--line)', white='var(--surface)';
+const bg = c=>c.replace('--c-','--bg-');
+const each=(n,fn)=>Array.from({length:n},(_,i)=>fn(i)).join('');
+const fmt=(v,n=2)=>v.toFixed(n).replace(/^-0(\.0+)?$/,'0'+(n?'.'+'0'.repeat(n):'')).replace('-','−');
+const vec=(a,n=2)=>'['+a.map(v=>fmt(v,n)).join(', ')+']';
+const txt=(x,y,s,size=17,c=ink,w=500,a='middle',mono=false)=>
+  `<text x="${x}" y="${y}" text-anchor="${a}" dominant-baseline="central" font-size="${size}" font-weight="${w}" fill="${c}" ${mono?'class="mono"':''}>${s}</text>`;
+const num=(x,y,s,size,c,w,a)=>txt(x,y,s,size,c,w,a,true);
+const box=(x,y,w,h,stroke,fill=white,width=1.35)=>sketchBox(x,y,w,h,{stroke,fill,width});
+const arrow=(x,y,X,Y,color=gray,width=1.4,dashed=false)=>sketchArrow(x,y,X,Y,{color,width,dashed});
+const rule=(x,y,X,Y,c=light,w=1,dashed=false)=>sketchPath(sketchStroke(x,y,X,Y),c,w,dashed?'stroke-dasharray="5 5"':'');
+const dot=(x,y,r,c,cls='')=>`<circle class="${cls}" cx="${x}" cy="${y}" r="${r}" fill="${c}"/>`;
+const rect=(x,y,w,h,fill)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}"/>`;
+const patterns = '<defs>'+['blue','red','green'].map(c=>
+  `<pattern id="hachure-${c}" patternUnits="userSpaceOnUse" width="9" height="9"><path d="M-1 1L1 -1M0 9L9 0M8 10L10 8" stroke="var(--c-${c})" stroke-width="1" opacity=".38"/></pattern>`).join('')+'</defs>';
+function bend(x,y,X,Y,c,w=1.4,attrs=''){
+  const mid=(x+X)/2;
+  return sketchPath(`M${x} ${y} C${mid-2} ${y+.5} ${mid+1} ${Y-.5} ${X} ${Y}`,c,w,attrs||'class="flow" pathLength="1"');
+}
+const modules=['LN1','Attention','Res1 (+)','LN2','FFN','Res2 (+)'];
+const m3Link=content=>`<a class="m3-link" href="../M3-attention/m3_self_attention_animation.html" target="_blank" rel="noopener">${content}</a>`;
+const features=['国家 + 首都','靠岸动作','地名关联','时间顺序','动作方向','城市名称','交通工具','颜色特征'];
+let step=1, sample=0, tab=0, enabled=true, pin=null, timer=null, m;
+function architecture(){
+  const ys=[111,185,262,348,441,534], heights=[50,52,46,50,72,46];
+  const c=244, bypass=50, x=111, w=266;
+  let s=txt(20,18,'GPTClassicBlock',17,gray,650,'start',true)+num(399,18,'Pre-LN',15,gray,500,'end');
+  s+=num(c,43,'输入 x   [B,T,384]',18,step===1?blue:ink,600);
+  const route=(y,Y,label,target)=>{
+    const color=step===target?blue:light, end=x+29;
+    return rule(c,y,bypass,y,color,1.4,true)+rule(bypass,y,bypass,Y,color,1.4,true)+
+      arrow(bypass,Y,end-4,Y,color,1.4,true)+dot(c,y,3.6,color)+
+      num(bypass-13,(Y+y)/2-12,label,16,step===target?blue:gray,650,'end')+
+      txt(bypass-13,(Y+y)/2+11,'直通',13,gray,500,'end');
+  };
+  s+=route(63,ys[2],'x',3)+route(302,ys[5],'x₁',6);
+  ys.forEach((y,i)=>{
+    const h=heights[i],active=step===i+1,res=i===2||i===5;
+    const left=res?x+29:x,width=res?w-58:w,top=y-h/2;
+    const color=active?blue:light;
+    const start=i?ys[i-1]+heights[i-1]/2+2:54;
+    s+=arrow(c,start,c,top-3,active||step===i?blue:light,active?1.9:1.4);
+    s+=`<g role="button" data-step="${i+1}" tabindex="0" aria-pressed="${active}" aria-label="${i+1}. ${modules[i]}">`;
+    s+=box(left,top,width,h,color,active?bg(blue):white,active?1.9:1.2);
+    if(active)s+=rect(left+1,top+1,40,h-2,'url(#hachure-blue)');
+    s+=num(left+22,y,i+1+'.',18,active?blue:gray,650);
+    s+=txt(c+10,i===4?y-12:y,modules[i],21,active?blue:gray,active?720:610);
+    if(i===4)s+=txt(c+10,y+15,'升维 → GELU → 降维 · 重点',14,active?blue:gray,580);
+    s+='</g>';
+  });
+  s+=num(c+16,302,'x₁',15,gray,600,'start')+arrow(c,559,c,580,step===6?blue:light);
+  s+=num(c,598,'输出 x′  [B,T,384]',18,step===6?green:ink,600);
+  return s+rule(21,621,402,621,light,1,true)+txt(214,643,'× 6 层堆叠   →   ln_f   →   LM Head',17,gray,600);
+}
+function layerNorm(second){
+  const {mu,sigma,hat,out}=second?m.ln2:m.ln1, v=second?m.x1:m.x;
+  const name=second?'x₁':'x', dest=second?'x_ln2':'x_ln1';
+  let s=txt(14,26,'「'+m.tokens.at(-1)+'」的 '+name+'  ·  4 个维度',21,blue,660,'start');
+  s+=txt(468,26,'标准化后  x̂',21,green,660,'start');
+  s+=num(14,64,'μ = '+fmt(mu)+'     σ = '+fmt(sigma),17,gray,550,'start');
+  s+=num(468,64,'μ = 0     方差 ≈ 1',17,gray,550,'start');
+  function bars(zero,a,unit,color,left){
+    let g=rule(zero,90,zero,317,gray,1.2);
+    for(const tick of [-1,0,1]){
+      const x=zero+tick*unit*(left?3:1);
+      g+=rule(x,309,x,320,gray)+num(x,335,tick*(left?3:1),15,gray);
+    }
+    a.forEach((v,i)=>{
+      const y=116+i*54,len=v*unit;
+      if(left)g+=num(29,y,'d'+(i+1),16,gray,550);
+      g+=rule(left?62:469,y,left?315:738,y,light,.85,true);
+      g+='<g class="measure" style="transform-origin:'+zero+'px '+y+'px;animation-delay:'+((left?0:300)+25*i)+'ms">';
+      g+=box(zero+Math.min(len,0),y-12,Math.abs(len),24,color,bg(color),1.25);
+      g+=rect(zero+Math.min(len,0),y-11,Math.abs(len),22,'url(#hachure-'+(left?'blue':'green')+')');
+      g+='</g>'+num(left?355:784,y,fmt(v),18,color,650);
+    });
+    return g;
+  }
+  s+=bars(149,v,26,blue,true)+bars(607,hat,78,green,false);
+  s+=arrow(394,195,452,195,ink,1.65)+num(423,169,'− μ',16,ink,600)+num(423,219,'÷ '+fmt(Math.sqrt(sigma**2+M4.eps)),15,ink,600);
+  s+=txt(392,335,'右图刻度放大 3 倍',14,gray);
+  s+=rule(12,362,818,362,light,1,true);
+  s+=num(416,390,'x̂ = ('+name+' − μ) / √(σ² + ε)       ε = 1e−5',19,ink,600);
+  s+=num(416,429,dest+' = γ ⊙ x̂ + β = '+vec(out),19,green,650);
+  s+=txt(416,462,'这里沿用初始化值 γ = 1、β = 0，训练时每一维都能单独缩放和平移。',15,gray);
+  if(second){
+    s+=num(15,505,'x₁',17,blue,650,'start')+arrow(54,505,244,505,blue,1.4,true)+
+      txt(412,505,'Pre-LN 主干保留原值，直达 Res2',17,blue,630)+arrow(580,505,781,505,blue,1.4,true)+num(811,505,'+',24,blue,650);
+  } else s+=txt(416,505,'只沿当前词的特征维 D 统计，绝不跨词，天然守住因果约束。',16,blue,600);
+  return s;
+}
+function attention(){
+  const word=m.tokens.at(-1), weights=m.weights;
+  let s=txt(17,29,'「'+word+'」只看前文和自己',21,ink,660,'start')+num(815,29,'α = softmax(q · Kᵀ / √4)',18,blue,600,'end');
+  s+=txt(61,91,'位置',16,gray)+txt(251,91,'各词携带的 V',17,gray)+txt(467,91,'权重 α',16,gray);
+  const units=weights.map(w=>Math.round(w*1000));
+  units[weights.indexOf(Math.max(...weights))]+=1000-units.reduce((a,b)=>a+b,0);
+  m.tokens.forEach((token,i)=>{
+    const y=145+i*72;
+    s+=box(17,y-23,88,46,i===3?blue:light,i===3?bg(blue):white);
+    s+=txt(61,y,token,19,i===3?blue:ink,650)+num(255,y,vec(m.V[i]),16.8,ink);
+    s+=num(467,y,(units[i]/10).toFixed(1)+'%',17,green,650);
+    s+=bend(509,y,627,253+(i-1.5)*13,green,1+weights[i]*9)+sketchTip(627,253+(i-1.5)*13,0,green,1.4,9);
+  });
+  s+=num(727,135,'Δ_attn',22,purple,650)+box(643,165,168,176,purple,bg(purple));
+  s+=each(4,i=>num(727,193+40*i,fmt(m.delta_attn[i]),20,purple,630));
+  s+=txt(727,373,'上下文增量',16,purple,600);
+  return s+rule(17,411,811,411,light,1,true)+num(416,445,'Δ_attn = Σ αᵢ Vᵢ = '+vec(m.delta_attn),19,purple,650)+
+    txt(16,493,'本例只用单头，输出投影取单位阵。',15,gray,500,'start')+m3Link(txt(813,493,'详细 Q/K/V 拆解见 M3 动画',15,blue,500,'end'));
+}
+function residual(second){
+  const a=second?m.x1:m.x,b=second?m.delta_ffn:m.delta_attn,out=second?m.x_out:m.x1;
+  const names=second?['x₁','Δ_ffn','x_out']:['x','Δ_attn','x₁'];
+  const labels=second?['上下文底稿','知识增量','本层输出']:['原始底稿','上下文增量','新底稿'];
+  let s=txt(15,32,'显示值四舍五入，计算使用原值',15,gray,500,'start')+
+    each(4,i=>num(336+131*i,32,'d'+(i+1),17,gray,600));
+  [a,b,out].forEach((r,k)=>{
+    const y=[96,188,293][k], c=[blue,purple,green][k];
+    s+=txt(16,y,labels[k],18,c,640,'start')+num(204,y,names[k],20,c,640);
+    if(k)s+=num(128,y,k===1?'+':'≈',25,ink,580);
+    s+=each(4,i=>box(279+131*i,y-29,114,58,c,k===2?bg(c):white)+num(336+131*i,y,fmt(r[i]),22,c,640));
+  });
+  s+=rule(106,241,794,241,ink,1.45);
+  if(!second){
+    s+=arrow(790,368,593,368,green,1.7,true)+txt(412,368,'反向沿主干直通，导数为 1',17,green,650)+arrow(233,368,32,368,green,1.7,true);
+    s+=arrow(790,408,593,408,red,1.35)+txt(412,408,'分支也会传回自己的梯度',16,red,550)+arrow(233,408,32,408,red,1.35);
+    s+=num(416,462,'∂(x + Δ) / ∂x = 1 + ∂Δ / ∂x',22,ink,650);
+    return s+txt(416,501,'向量的直通项是单位矩阵 I，总梯度还要加上分支传回的梯度，仍可能相互抵消。',15,gray);
+  }
+  s+=num(18,365,'入口 x = '+vec(m.x),16.5,blue,550,'start')+num(809,365,'[B,T,384] → [B,T,384]',16.5,gray,550,'end');
+  s+=rule(17,400,813,400,light,1,true);
+  s+=txt(95,449,'× 6 层堆叠',20,ink,640)+arrow(173,449,237,449)+num(298,449,'ln_f',20,ink,640)+arrow(357,449,414,449)+
+    num(504,449,'LM Head',20,ink,640)+arrow(592,449,665,449,green)+txt(744,449,'“'+m.answer+'”',23,green,680);
+  return s+txt(416,501,'词义和续写仅作教学示意，实际预测要走完全部层，再由 LM Head 给词表中的词打分。',15,gray);
+}
+
+// 四个视图共享神经元编号和底部算式。悬停只更新高亮与算式，保留原来的点击目标。
+const rowY=i=>88+33*i;
+const shade=i=>m.z[i]>0?green:enabled?gray:red;
+const hFmt=i=>fmt(m.h[i],enabled&&m.z[i]<0?4:2);
+function row(i,lo,hi,inside){
+  const y=rowY(i);
+  return `<g class="neuron" role="button" tabindex="0" aria-label="#${i+1} ${features[i]}" aria-pressed="${pin===i}" data-j="${i}">`+
+    rect(lo,y-16,hi-lo,32,'transparent')+'<g class="focus-line">'+
+    box(lo,y-15,hi-lo,30,blue,bg(blue),1.15)+'</g>'+inside+'</g>';
+}
+function column(x,a,c,name){
+  return num(x,94,name,17,c,650)+box(x-46,119,92,166,c,bg(c))+
+    each(4,i=>num(x,143+39*i,fmt(a[i]),17,c,620));
+}
+function gate(){
+  const c=enabled?green:red;
+  return `<g id="gelu" role="button" tabindex="0" aria-pressed="${enabled}" aria-label="GELU 非线性：${enabled?'开启':'关闭（纯线性对比）'}">`+
+    box(570,6,252,32,c,bg(c),1.25)+txt(696,22,enabled?'GELU 非线性：开启 ✓':'GELU 非线性：关闭（纯线性对比）',enabled?16:14,c,630)+'</g>';
+}
+function panorama(){
+  const stage=(delay,content)=>'<g class="pass" style="animation-delay:'+delay+'ms">'+content+'</g>';
+  let s=txt(10,22,'工程 384 → 1536 → 384（4× 升维）　微缩 4 → 8 → 4',16,gray,550,'start');
+  s+=stage(0,column(62,m.x_ln2,blue,'x_ln2'))+stage(570,column(773,m.delta_ffn,purple,'Δ_ffn'));
+  s+=txt(238,57,'① 升维探测',17,ink,650)+num(359,57,'z',17,ink,650)+
+     txt(461,57,enabled?'② GELU':'② 直通',17,ink,650)+txt(597,57,'③ 答案抽屉',17,ink,650);
+  for(let i=0;i<8;i++){
+    const y=rowY(i), c=shade(i), active=m.z[i]>0||!enabled;
+    s+=row(i,154,658,
+      stage(125,bend(111,169+i*9,153,y,light,1.1,'class="trace"')+
+      num(174,y,'#'+(i+1),15,c,620)+txt(253,y,features[i],15.5,c,570)+
+      num(357,y,fmt(m.z[i]),16,c,600))+stage(265,arrow(388,y,411,y,active?c:light,1.15)+
+      box(419,y-12,84,24,active?c:light,active?bg(c):white,1.1)+num(461,y,hFmt(i),15,c,600))+
+      stage(410,arrow(512,y,535,y,active?c:light,1.15)+box(545,y-12,104,24,active?c:light,active?bg(c):white,1.1)+
+      each(4,k=>{
+        const v=m.contributions[i][k];
+        return rule(560+k*24,y+7,560+k*24,y-7,light,.8)+
+          rule(560+k*24,y,560+k*24+Math.max(-10,Math.min(10,v*5.3)),y,c,3.7);
+      })+bend(658,y,722,169+i*9,active?c:light,active?1.9:1,'class="trace"')));
+  }
+  s+=stage(570,num(774,308,'Σ + b₂',15,purple,600));
+  return s+(enabled?txt(416,350,'抽屉短线表示各维贡献，3 个强响应主导指向“'+m.answer+'”的增量，5 个负响应减弱后仍参与求和。',15.5,gray,570):
+    num(416,350,'Δ_ffn = x_ln2 · (W_up · W_down) + (b₁ · W_down + b₂)   →   一次仿射变换',15.5,red,600));
+}
+function expand(){
+  let s=num(11,22,'z = x_ln2 · W_up + b₁',19,ink,650,'start');
+  s+=column(64,m.x_ln2,blue,'x_ln2');
+  s+=txt(254,56,'特征探测器',16,gray,600)+num(479,56,'W_up [4×8] 的第 j 列',16,gray,600)+
+    num(666,56,'b₁',16,gray,600)+num(777,56,'z',17,gray,620);
+  s+=each(8,i=>{
+    const y=rowY(i),c=shade(i);
+    return row(i,161,821,bend(113,171+i*9,160,y,light,1,'class="trace"')+
+      num(185,y,'#'+(i+1),16,c,620)+txt(267,y,features[i],16,c,580)+
+      num(477,y,vec(M4.W_up.map(r=>r[i])),16,ink)+
+      num(616,y,'+',17,gray)+num(668,y,fmt(M4.b1[i]),16,ink)+num(719,y,'=',17,gray)+
+      box(740,y-13,74,26,m.z[i]>0?green:light,m.z[i]>0?bg(green):white,1.15)+num(777,y,fmt(m.z[i]),16,c,640));
+  });
+  return s+txt(416,350,'两组案例共用同一张权重表，8 列权重分别探测当前词的 8 种特征。',16,gray);
+}
+// p=0 为恒等函数，p=1 为 GELU。插值只改变图上的几何，前向计算始终使用开关的真实状态。
+const plotX=z=>231+59*z;
+const plotY=(z,p)=>193+69*p-(32+19*p)*(z+p*(M4.gelu(z)-z));
+function curveAt(p){
+  return each(100,j=>{
+    const a=(j-50)*.07,b=a+.07;
+    return sketchStroke(plotX(a),plotY(a,p),plotX(b),plotY(b,p));
+  });
+}
+let motionFrame=0, shownGate=1;
+function morphGate(from,to){
+  const axis=$('#zeroAxis'), curve=$('#activationCurve'), ticks=$('#ticks');
+  const points=[...document.querySelectorAll('.samplePoint')];
+  const start=performance.now();
+  function draw(now){
+    const t=Math.max(0,Math.min(1,(now-start)/470));
+    shownGate=from+(to-from)*t*t*(3-2*t);
+    const shift=(el,dy)=>el.setAttribute('transform','translate(0 '+dy+')');
+    curve.setAttribute('d',curveAt(shownGate));
+    shift(axis,plotY(0,shownGate)-plotY(0,to));
+    ticks.setAttribute('opacity',Math.max(0,4*t-3));
+    points.forEach((el,i)=>shift(el,plotY(m.z[i],shownGate)-plotY(m.z[i],to)));
+    if(t<1)motionFrame=requestAnimationFrame(draw);
+  }
+  draw(start);
+}
+function activation(){
+  let s=txt(10,22,enabled?'GELU 的 tanh 近似 · 负数会缩小，仍有贡献':'纯线性对比 · 所有值原样通过，h = z',17,enabled?ink:red,620,'start');
+  const X=plotX, p=Number(enabled), zero=plotY(0,p);
+  s+=rect(22,86,209,217,bg(red))+rect(22,86,209,217,'url(#hachure-red)')+rect(231,86,209,217,bg(green));
+  s+=txt(118,60,enabled?'负区 · 抑制':'负区 · 反向加权',16,red,620)+txt(346,60,'正区 · 通过',16,green,620);
+  s+=arrow(231,307,231,76,gray,1.2)+num(231,59,'h',15,gray);
+  s+='<g id="zeroAxis">'+arrow(18,zero,453,zero,gray,1.2)+num(467,zero,'z',15,gray)+'<g id="ticks">';
+  for(const v of [-3,-2,-1,0,1,2,3]){
+    const dy=!enabled&&v<0?-19:21;
+    s+=rule(X(v),zero,X(v),zero+Math.sign(dy)*6,gray,1)+num(X(v)+(v===0?12:0),zero+dy,v,13.5,gray);
+  }
+  // 短笔画的端点精确落在函数上，曲线与散点共用同一坐标变换。
+  s+='</g></g>'+sketchPath(curveAt(p),ink,2.15,'id="activationCurve" class="flow" pathLength="1"');
+  s+=num(534,56,'编号',15,gray,600)+num(636,56,'z',16,gray,600)+num(767,56,'h',16,gray,600);
+  s+=each(8,i=>{
+    const y=rowY(i), c=shade(i), x=X(m.z[i]), cy=plotY(m.z[i],p), pos=m.z[i]>0;
+    return row(i,495,820,num(534,y,'#'+(i+1),16,c,620)+num(636,y,fmt(m.z[i]),16,c)+
+      arrow(680,y,705,y,light,1.1)+box(720,y-12,94,24,pos||!enabled?c:light,pos||!enabled?bg(c):white,1.15)+
+      num(767,y,hFmt(i),16,c,630)+
+      '<g class="samplePoint">'+dot(x,cy,6,pos?green:red,'dot')+num(x+(pos?-22:0),cy-(pos?12:21),'#'+(i+1),13.5,pos?green:red,650)+dot(x,cy,11,'transparent')+'</g>');
+  });
+  return s+(enabled?num(416,350,'GELU(z) ≈ 0.5z · (1 + tanh(√(2/π) · (z + 0.044715z³)))',17,ink,600):
+    txt(416,350,'负响应原样通过，反向加权对应的抽屉，两层连同偏置可合并为一次仿射变换。',16,red,620));
+}
+function compress(){
+  let s=num(10,22,'Δ_ffn = h · W_down + b₂',19,ink,650,'start');
+  s+=num(57,57,'h',16,gray,600)+txt(245,57,'答案抽屉 · W_down 的 8 行',16,gray,620)+txt(511,57,'各维贡献',16,gray,620);
+  s+=column(769,m.delta_ffn,purple,'Δ_ffn');
+  s+=each(8,i=>{
+    const y=rowY(i),c=shade(i),fire=m.z[i]>0||!enabled;
+    return row(i,7,642,num(54,y,hFmt(i),16,c,620)+num(108,y,'×',18,gray)+
+      box(126,y-13,244,26,fire?c:light,fire?bg(c):white,1.1)+num(149,y,'#'+(i+1),14,c,640)+
+      num(264,y,vec(M4.W_down[i]).replaceAll(', ',','),14,c,560)+num(386,y,'=',17,gray)+num(515,y,vec(m.contributions[i]),15,c,570)+
+      bend(644,y,718,168+i*9,fire?c:light,fire?1.9:1,'class="trace"'));
+  });
+  s+=num(770,309,'Σ + b₂',15,purple,620);
+  return s+txt(416,350,'各抽屉的贡献求和后加上 b₂ = '+vec(M4.b2)+'，得到指向“'+m.answer+'”的知识增量（示意）。',15.5,purple,600);
+}
+function inspect(j){
+  const i=j??pin??m.z.indexOf(Math.max(...m.z)), c=shade(i);
+  document.querySelectorAll('[data-j]').forEach(el=>{
+    el.classList.toggle('hot',+el.dataset.j===i);
+    el.setAttribute('aria-pressed',String(+el.dataset.j===pin));
+  });
+  const col=M4.W_up.map(r=>r[i]);
+  const tight=(a,n=2)=>vec(a,n).replaceAll(', ',',');
+  const precision=Math.abs(m.h[i])<.005?4:3;
+  $('#detail').innerHTML=txt(11,393,'#'+(i+1)+'  '+features[i],17,blue,650,'start')+
+    txt(819,393,pin===null?'悬停查看 · 点击固定 · 语义标签仅作示意':'已固定 #'+(pin+1)+(i===pin?' · 再点解除':' · 移开恢复')+' · 语义标签仅作示意',14,gray,500,'end')+
+    num(11,425,'x_ln2·w_up['+(i+1)+']+b₁ = '+tight(m.x_ln2)+' · '+tight(col)+' + ('+fmt(M4.b1[i])+') ≈ '+fmt(m.z[i]),14.7,ink,550,'start')+
+    num(11,456,(enabled?'GELU('+fmt(m.z[i])+')':'直通('+fmt(m.z[i])+')')+' ≈ '+hFmt(i)+' → '+hFmt(i)+' × '+tight(M4.W_down[i])+' ≈ '+tight(m.contributions[i],precision),14.8,c,600,'start');
+}
+function ffn(){
+  return [panorama,expand,activation,compress][tab]()+gate()+rule(10,372,822,372,light,1,true)+'<g id="detail"></g>';
+}
+function copy(){
+  const word=m.tokens.at(-1);
+  return [
+    ['LN1 · 降低 Softmax 饱和风险','“'+word+'”的激活偏移或过强，可能拉大 Q 与各个 K 的点积差距，让 Softmax 饱和、梯度趋近于零，因此先把激活标准化到均值 0、方差约 1。'],
+    [m3Link('Attention <span>· 横向借线索</span> <small>↗ M3 详细拆解</small>'),'单看“'+word+'”缺少语境，Attention 按相关性跨词汇总线索，但权重确定后，对 V 的线性加权平均无法凭空补出缺失的闭卷知识。'],
+    ['Res1 · 给梯度留一条直通路','深层反传时，导数连乘容易让梯度消失，采用 x + Δ 后，分支只学上下文增量，主干靠直通项 1 原样传回一份梯度。'],
+    ['LN2 · 再次稳住 FFN 的输入','残差相加让“'+word+'”的激活标准差 σ 从 '+fmt(m.ln1.sigma)+' 升到 '+fmt(m.ln2.sigma)+'，Pre-LN 只稳住 FFN 入口的激活幅度，让梯度仍能沿主干直通。'],
+    enabled?['FFN · 用 GELU 筛选特征','只叠加线性层仍等价于一层，所以 FFN 升维探测多种特征后，用非线性函数 GELU 压低负响应，再按响应从权重“抽屉”中组合出闭卷知识增量。']:
+      ['FFN · 关掉 GELU 会怎样？','负响应原样通过，可能反向干扰输出，两层投影连同偏置也能合成一层仿射变换，FFN 就失去了非线性表达能力。'],
+    ['Res2 · 把知识写回上下文底稿','Attention 横向借线索，FFN 纵向查知识，Res2 把闭卷知识增量加回上下文底稿，输入输出维度相同，下一层就能直接接上。']
+  ][step-1];
+}
+function frame(){
+  return '<svg class="frame" viewBox="0 0 150 38" preserveAspectRatio="none" aria-hidden="true">'+box(1,1,148,36,blue,bg(blue),1.25)+'</svg>';
+}
+const icon=d=>'<svg viewBox="0 0 20 20" aria-hidden="true">'+sketchPath(d,'currentColor',1.6)+'</svg>';
+document.querySelectorAll('#cases button,nav button').forEach(el=>el.insertAdjacentHTML('afterbegin',frame()));
+$('#prev').insertAdjacentHTML('afterbegin',icon('M13 4 Q10 7 7 10 L13 16'));
+$('#next').insertAdjacentHTML('beforeend',icon('M7 4 Q10 7 13 10 L7 16'));
+$('#reset').insertAdjacentHTML('afterbegin',icon('M4 8 A6.6 6.6 0 1 1 5 15 M3 3 L3 9 L9 8'));
+function controls(){
+  $('#play').innerHTML=frame()+(timer?icon('M7 4V16M13 4V16')+'暂停':icon('M5 3 L16 10 L5 17 Z')+'播放');
+  $('#play').setAttribute('aria-pressed',String(!!timer));
+  $('#prev').disabled=step===1;
+  $('#next').disabled=step===6;
+  $('#progress').innerHTML='<b>'+step+' / 6</b>'+modules[step-1];
+}
+function render(switchGate=false){
+  cancelAnimationFrame(motionFrame);
+  const morph=switchGate&&tab===2&&!matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const focus=document.activeElement, d=focus?.dataset;
+  const restore=d?.step?'[data-step="'+d.step+'"]':d?.j?'[data-j="'+d.j+'"]':focus?.id==='gelu'?'#gelu':null;
+  m=M4.forward(sample,enabled);
+  const [title,why]=copy();
+  if(step===2)$('#title').innerHTML=step+'. '+title;
+  else $('#title').textContent=step+'. '+title;
+  $('#why').textContent=why;
+  $('#tabs').hidden=step!==5;
+  document.querySelectorAll('[data-case]').forEach(el=>el.setAttribute('aria-pressed',String(sample===+el.dataset.case)));
+  document.querySelectorAll('[data-tab]').forEach(el=>el.setAttribute('aria-pressed',String(tab===+el.dataset.tab)));
+  $('#map').innerHTML=patterns.replaceAll('hachure-','map-')+architecture().replaceAll('hachure-','map-');
+  const scene=$('#scene');
+  scene.setAttribute('viewBox','0 0 836 '+(step===5?478:532));
+  scene.innerHTML=patterns+'<g class="'+(morph?'morph':'enter')+'">'+[()=>layerNorm(false),attention,()=>residual(false),()=>layerNorm(true),ffn,()=>residual(true)][step-1]()+'</g>';
+  if(morph)morphGate(shownGate,Number(enabled));
+  else shownGate=Number(enabled);
+  if(step===5)inspect();
+  controls();
+  if(restore)$(restore)?.focus({preventScroll:true});
+}
+function pause(){clearInterval(timer);timer=null;controls()}
+function go(n){
+  pause();
+  step=Math.max(1,Math.min(6,n));tab=0;pin=null;
+  render();
+}
+function play(){
+  if(timer)return pause();
+  if(step===6)go(1);
+  timer=setInterval(()=>{
+    if(step===5&&tab<3)tab++;
+    else{step++;tab=0;pin=null}
+    if(step===6)pause();
+    render();
+  },6300);
+  controls();
+}
+document.addEventListener('click',e=>{
+  const el=e.target.closest('button,[role=button]');if(!el)return;
+  if(el.id==='play')return play();
+  if(el.id==='prev')return go(step-1);
+  if(el.id==='next')return go(step+1);
+  if(el.id==='reset'){sample=0;enabled=true;return go(1)}
+  const d=el.dataset;
+  if(d.step)return go(+d.step);
+  pause();
+  if(d.j!==undefined){pin=pin===+d.j?null:+d.j;inspect(+d.j);return}
+  if(d.case!==undefined){sample=+d.case;pin=null}
+  if(d.tab!==undefined)tab=+d.tab;
+  if(el.id==='gelu')enabled=!enabled;
+  render(el.id==='gelu');
+});
+for(const event of ['pointerover','focusin']){
+  $('#scene').addEventListener(event,e=>{
+    const row=e.target.closest('[data-j]');
+    if(row&&!row.contains(e.relatedTarget))inspect(+row.dataset.j);
+  });
+}
+for(const event of ['pointerout','focusout']){
+  $('#scene').addEventListener(event,e=>{
+    const row=e.target.closest('[data-j]');
+    if(step===5&&row&&!e.relatedTarget?.closest?.('[data-j]')&&$('#detail'))inspect();
+  });
+}
+document.addEventListener('keydown',e=>{
+  if(e.altKey||e.ctrlKey||e.metaKey)return;
+  if(e.key==='Enter'&&e.target.matches('svg [role=button]')){
+    e.preventDefault();e.target.dispatchEvent(new MouseEvent('click',{bubbles:true}));return;
+  }
+  if(e.key===' '){e.preventDefault();if(!e.repeat)play()}
+  if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();go(step+(e.key==='ArrowRight'?1:-1))}
+  if(/^[1-6]$/.test(e.key)){e.preventDefault();go(+e.key)}
+});
+render();
+</script>
+</body>
+</html>

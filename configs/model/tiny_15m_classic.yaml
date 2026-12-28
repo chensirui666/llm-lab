@@ -1,0 +1,16 @@
+# M4 经典 GPT-2 风格对标配置（15,562,752 个参数）
+name: tiny_15m_classic
+vocab_size: 12288
+hidden_size: 384
+num_hidden_layers: 6
+num_attention_heads: 6      # head_dim = 64
+num_key_value_heads: 2      # M4 使用标准 MHA，忽略此字段
+intermediate_size: 1536     # 4D，两矩阵权重数与中间维度 1024 的 SwiGLU 相同
+max_seq_len: 512
+rope_theta: 1000000.0
+rms_norm_eps: 1.0e-6
+use_qk_norm: true
+attention_bias: true
+mlp_bias: true
+dropout: 0.1
+tie_word_embeddings: true
