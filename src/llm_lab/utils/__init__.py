@@ -4,6 +4,8 @@ from llm_lab.utils.checkpoint import (
     find_latest_checkpoint,
     load_checkpoint,
     save_checkpoint,
+    save_model_weights,
+    unwrap_model,
 )
 from llm_lab.utils.config import get_git_commit, load_yaml, save_config_snapshot
 from llm_lab.utils.device import RuntimeEnv, detect_runtime
@@ -20,5 +22,7 @@ __all__ = [
     "load_yaml",
     "save_checkpoint",
     "save_config_snapshot",
+    "save_model_weights",
     "seed_everything",
+    "unwrap_model",
 ]

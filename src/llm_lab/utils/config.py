@@ -27,7 +27,7 @@ def get_git_commit() -> str:
             text=True,
         ).strip()
         return out or "unknown"
-    except Exception:
+    except (OSError, subprocess.SubprocessError, UnicodeError):
         return "unknown"
 
 

@@ -6,7 +6,7 @@ import json
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from copy import copy
 from pathlib import Path
 
@@ -144,6 +144,10 @@ class TokenizerAdapter:
 
     def encode(self, text: str) -> list[int]:
         return self.codec.encode(text, add_special_tokens=False).ids
+
+    def encode_batch(self, texts: Sequence[str]) -> list[list[int]]:
+        """由 Rust 批量分词，保留输入顺序，文档边界交给打包器处理。"""
+        return [item.ids for item in self.codec.encode_batch(texts, add_special_tokens=False)]
 
     def decode(self, ids: list[int]) -> str:
         return self.codec.decode(ids, skip_special_tokens=False)

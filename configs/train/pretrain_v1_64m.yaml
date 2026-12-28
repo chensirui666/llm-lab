@@ -1,0 +1,41 @@
+# Colab A100 预训练，每步 64 × 2 × 1024 = 131,072 Token。
+model_config: configs/model/base_64m.yaml
+train_bin: data/tokens_v1/train.bin
+val_bin: data/tokens/val.bin
+val_meta: data/tokens/val.meta.json
+tokenizer: outputs/tokenizer/tokenizer.json
+output_dir: outputs/v1_m6_base
+run_name: v1_m6_base
+
+seq_len: 1024
+micro_batch_size: 64
+grad_accum_steps: 2
+epochs: 1
+max_steps: 0  # 按训练集可组成的完整全局批次数推导。
+seed: 42
+num_workers: 2
+device: auto
+dtype: auto
+compile: true
+fused_adamw: true
+
+lr: 8.0e-4
+min_lr: 8.0e-5
+warmup_steps: 300
+weight_decay: 0.1
+betas: [0.9, 0.95]
+eps: 1.0e-8
+grad_clip: 1.0
+
+log_interval: 50
+eval_interval: 500
+eval_batches: 0  # 每次均使用完整冻结验证集。
+reference_eval_seq_len: 256
+save_interval: 1000
+keep_last_checkpoints: 3
+save_weights_dtype: bf16
+sample_interval: 500
+sample_tokens: 120
+export_hf: true
+use_swanlab: true
+use_wandb: false

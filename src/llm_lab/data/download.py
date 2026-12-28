@@ -18,6 +18,8 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 _HUB = "https://huggingface.co"
+PARQUET_BUFFER_SIZE = 8 * 1024**2
+PARQUET_BATCH_SIZE = 1024
 _TLS = ssl.create_default_context()
 if not _TLS.get_ca_certs() and Path("/etc/ssl/cert.pem").is_file():
     _TLS.load_verify_locations("/etc/ssl/cert.pem")
@@ -122,7 +124,7 @@ def _texts(info: dict, seed: int) -> Iterator[str]:
     for shard in _shards(info, seed):
         info.setdefault("shards", []).append(shard["path"])
         with _RangeFile(f"{base}/{shard['path']}", shard["size"]) as stream:
-            reader = pq.ParquetFile(stream, buffer_size=1024**2, pre_buffer=False)
+            reader = pq.ParquetFile(stream, buffer_size=PARQUET_BUFFER_SIZE, pre_buffer=False)
             names = reader.schema_arrow.names
             fields = [key for key in ("text", "content", "code") if key in names]
             if not fields and {"problem", "solution"} <= set(names):
@@ -132,15 +134,17 @@ def _texts(info: dict, seed: int) -> Iterator[str]:
             if not fields:
                 raise ValueError(f"找不到正文字段 {names}")
             info["field"] = " + ".join(fields)
-            for batch in reader.iter_batches(batch_size=64, columns=fields, use_threads=False):
+            for batch in reader.iter_batches(
+                batch_size=PARQUET_BATCH_SIZE, columns=fields, use_threads=False
+            ):
                 for row in batch.to_pylist():
                     yield "\n".join(row[key] or "" for key in fields)
 
 
 def _probe(source: dict, seed: int) -> tuple[dict, Iterator[str] | None]:
     info = dict(source)
-    rows = _texts(info, seed)
     try:
+        rows = _texts(info, seed)
         first = next(rows, None)
         if not isinstance(first, str) or not first.strip():
             raise ValueError("未找到分片或首条正文为空")
@@ -149,15 +153,15 @@ def _probe(source: dict, seed: int) -> tuple[dict, Iterator[str] | None]:
         print(f"探活失败 {info['repo']} {info['path']} {exc}", flush=True)
         return info, None
     info["status"] = "ok"
-    print(f"探活成功 {info['repo']} {info['path']} {info['field']}", flush=True)
+    print(f"探活成功 {info['repo']} {info['path']} {info.get('field', 'text')}", flush=True)
     return info, chain([first], rows)
 
 
-def probe_sources(config: dict) -> tuple[dict, dict]:
-    """并行探测首条，按配方顺序选择。复用已打开的流，首条也参加采样。"""
+def probe_category_sources(config: dict) -> tuple[dict, dict]:
+    """并行探测全部来源。每个领域按配方顺序保留所有探测记录与所有成功流（含首篇）。"""
     categories = config["categories"]
     probes = {name: [] for name in categories}
-    streams = {}
+    streams = {name: [] for name in categories}
     with ThreadPoolExecutor(max_workers=10) as pool:
         jobs = [
             (name, pool.submit(_probe, source, config["seed"]))
@@ -167,23 +171,56 @@ def probe_sources(config: dict) -> tuple[dict, dict]:
         for name, job in jobs:
             info, rows = job.result()
             probes[name].append(info)
-            if rows is not None and name not in streams:
-                info["selected"] = True
-                streams[name] = rows
+            if rows is not None:
+                streams[name].append(rows)
     return probes, streams
+
+
+def probe_sources(config: dict) -> tuple[dict, dict]:
+    """M1 每个领域只选择首个可用源，省略无可用源的领域。"""
+    probes, available = probe_category_sources(config)
+    streams = {}
+    for name, rows in available.items():
+        if rows:
+            first = next(p for p in probes[name] if p["status"] == "ok")
+            first["selected"] = True
+            streams[name] = rows[0]
+    return probes, streams
+
+
+def iter_category_texts(
+    probes: list[dict], streams: list[Iterator[str]], seed: int, buffer_size: int
+) -> Iterator[tuple[str, str]]:
+    """逐源打乱。仅当消费方仍需要数据且上个源自然耗尽时，才继续读取备源。"""
+    available = (p["repo"] for p in probes if p["status"] == "ok")
+    previous = None
+    for repo, rows in zip(available, streams, strict=True):
+        if previous is not None:
+            print(f"主用源 {previous} 已耗尽，切换备源 {repo}", flush=True)
+        shuffled = rows if buffer_size == 1 else _shuffle(rows, seed, buffer_size, raw_limit=None)
+        for text in shuffled:
+            yield repo, text
+        previous = repo
 
 
 def sample_stream(
     rows: Iterator[str], seed: int, buffer_size: int, raw_limit: int
 ) -> Iterator[str]:
     """固定种子缓冲打乱。预读也受原始字节上限约束，不截断文档。"""
+    yield from _shuffle(rows, seed, buffer_size, raw_limit)
+
+
+def _shuffle(
+    rows: Iterator[str], seed: int, buffer_size: int, raw_limit: int | None
+) -> Iterator[str]:
     rng = random.Random(seed)
     buffer = []
     for text in rows:
-        size = len(text.encode("utf-8"))
-        if size > raw_limit:
-            break
-        raw_limit -= size
+        if raw_limit is not None:
+            size = len(text.encode("utf-8"))
+            if size > raw_limit:
+                break
+            raw_limit -= size
         if len(buffer) < buffer_size:
             buffer.append(text)
         else:
