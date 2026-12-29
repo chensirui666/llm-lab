@@ -212,6 +212,12 @@ def _choice_summary(rows: list[dict]) -> dict:
     }
 
 
+def _matches_choice_item(row: dict, item: dict) -> bool:
+    # 用原始分数还原输出字段，确保输入字段被删掉时也能识别题目变化。
+    metrics = choice_item_metrics(row["raw_lls"], row["choices"], row["gold"])
+    return row == {**item, "raw_lls": row["raw_lls"], **metrics}
+
+
 def evaluate_choices(
     loaded: LoadedEvalModel,
     items: Sequence[dict],
@@ -229,8 +235,38 @@ def evaluate_choices(
     formatter = _choice_formatter(tokenizer, mode)
     rows, verification = [], []
     result = {"rows": rows, "truncated_count": 0, "verification": verification}
+    path = Path(partial_path) if partial_path is not None else None
+    if path is not None:
+        config = {
+            "task": "choices",
+            "mode": mode,
+            "system_prompt": system_prompt,
+            "batch_size": batch_size,
+            "verify_first": verify_first,
+            "source_kind": loaded.source_kind,
+            "model_path": str(loaded.metadata.get("path", "")),
+            "tokenizer_path": str(loaded.metadata.get("tokenizer_path", "")),
+            "step": loaded.metadata.get("step"),
+            "max_seq_len": loaded.max_seq_len,
+            "device": str(runtime.device),
+            "use_amp": runtime.use_amp,
+            "amp_dtype": str(runtime.amp_dtype),
+        }
+        if path.is_file():
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            if saved.get("config") != config:
+                raise ValueError(f"{path} 的模型或选择题配置不匹配，不能续评")
+            # 截断数按整批累计，只有完整前缀才能复用。切换快测和全卷时允许重算。
+            prefix = saved["rows"]
+            if len(prefix) <= len(items) and all(
+                _matches_choice_item(row, items[i]) for i, row in enumerate(prefix)
+            ):
+                rows.extend(prefix)
+                verification.extend(saved["verification"])
+                result["truncated_count"] = saved["truncated_count"]
+
     # 分块的单位为题，前向的单位为候选。进度文件只包含已完整判完的题。
-    for offset in range(0, len(items), batch_size):
+    for offset in range(len(rows), len(items), batch_size):
         questions = items[offset : offset + batch_size]
         requests = []
         for item in questions:
@@ -251,8 +287,8 @@ def evaluate_choices(
                 verification.append({"id": item["id"], "max_abs_error": error})
             rows.append({**item, "raw_lls": raw_lls, **metrics})
             start = end
-        if partial_path is not None:
-            with atomic_writer(Path(partial_path)) as stream:
-                json.dump(result, stream, ensure_ascii=False, allow_nan=False)
+        if path is not None:
+            with atomic_writer(path) as stream:
+                json.dump({"config": config, **result}, stream, ensure_ascii=False, allow_nan=False)
     result["summary"] = _summarize_groups(rows, ("lang", "suite", "category"), _choice_summary)
     return result

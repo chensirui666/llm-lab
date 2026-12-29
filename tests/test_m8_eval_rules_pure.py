@@ -183,7 +183,10 @@ def test_format_paper():
 @pytest.mark.parametrize(("text", "raw", "expected"), [
     (r"\boxed{1} \boxed{-3/4} \boxed{错} 答案：9", "-3/4", -0.75),
     ("答案：11，最终答案是：-1,234.5。后验：2=2", "-1,234.5", -1234.5),
-    ("结果为 3 / 4", "3 / 4", 0.75), ("答：25%", "25%", 25),
+    ("结果为 3 / 4", None, None), ("答：25%", "25%", 25),
+    ("132 / 6 = ?", None, None), ("132/6 = ?", None, None), ("132/6 = 22", "22", 22),
+    ("答案：14.", "14", 14.0), ("14.\n完毕。", "14", 14.0), ("14.5", "14.5", 14.5),
+    ("  14、 正文\n完毕。", None, None), ("14) 共有 8 个", "8", 8),
     ("2=2，3+4=7，共做了2题", "7", 7), ("计算 4\n取 5 或 -6。\n", "-6", -6),
     ("可能 2 或 3\n完毕。", "3", 3), ("无解", None, None), ("答案：1/0", None, None),
 ])
@@ -202,9 +205,27 @@ def test_math_not_any_match():
         "6×7=42\n答案：1,23", "答案：42e3", "答案：42 + 1", "答案：42，最终答案：3/4/5",
     ]:
         assert not verify_math_item(response, item)["passed"], response
-    assert verify_math_item("结果为84/2", item)["passed"]
+    assert not verify_math_item("结果为84/2", item)["passed"]
     assert verify_math_item("42％", {"answer": "42%"})["passed"]
     assert not verify_math_item("0.42", {"answer": "42%"})["passed"]
+
+
+@pytest.mark.parametrize(("response", "question", "answer", "passed"), [
+    ("132 / 6 = ? 请直接写出计算结果，并在最后一行写“答案：数字”。", "132 / 6", "22", False),
+    ("132/6 = ?", "132 / 6", "22", False),
+    ("答案：132/6", "132 / 6", "22", False),
+    ("132.0/6", "", "22", False),
+    ("22/1", "", "22.0", False),
+    ("3/4", "3 / 4", "0.75", False),
+    ("3/4", "", "0.75", True),
+    ("6/8", "", "0.75", False),
+    ("6/8", "", "3/4", True),
+    ("1. 数字是怎么来的？\n14. 数字是怎么来的？", "", "14", False),
+    ("数字是糖水中糖的含量，糖的含量是15000克。", "", "15000", True),
+])
+def test_math_final_answer(response, question, answer, passed):
+    item = {"question_raw": question, "answer": answer}
+    assert verify_math_item(response, item)["passed"] is passed
 
 
 def test_arithmetic_paper():

@@ -29,30 +29,21 @@
   - **怎么做**：补齐可学习绝对位置编码、4D GELU 前馈网络、双残差连接（含 $1/\sqrt{2L}$ 残差缩放初始化）与 Pre-LayerNorm + `ln_f`，堆叠多层拼出 `gpt_classic.py` 与 `tiny_15m_classic.yaml`（15.56M），并跑通 500 字背诵与 1000 步真实语料擂台基线，见 [M4 学习笔记](./M4-gpt-classic/README.md)。
   - **验收**：500 字中文（401 Token）**56 步 / 2.26 秒** Loss `9.4728 → 0.00454`，前 16 字闭卷贪婪续写 **100% 一字不差还原**；1000 步全量 `val_loss = 5.7315` / `val_bpb = 2.5550`（击穿 M2 的 `3.0433`）；256 项单测全绿。
 
-- [ ] **M5：逐件升级为「2026 现代稠密架构」（对齐 MiniMind-3 / Qwen3，全部 9 处改动）**
-  - **怎么做**（逐件替换并定型为 `llm_modern.py`）：
-    1. Pre-LayerNorm → **Pre-RMSNorm**（M4 已采用 GPT-2 原版 Pre-LN；历史上由 2017 Post-LN 演进而来）
-    2. 绝对位置编码 → **RoPE**（`rope_theta=1e6`，预留 YaRN 接口）
-    3. GELU MLP → **SwiGLU** 门控前馈网络
-    4. MHA → **GQA 分组查询注意力**
-    5. 新增 **QK-Norm**（RoPE 前对每个头 Q/K 做 RMSNorm，对齐 Qwen3 / MiniMind-3）
-    6. 线性层全部去偏置（`bias=False`）
-    7. 预训练期取消 Dropout（`dropout=0`，保留配置开关）
-    8. 支持小模型词表权重共享（`tie_word_embeddings`）
-    9. 接入 PyTorch **SDPA / FlashAttention** 融合算子 + 写 Hugging Face 权重导出校验
-  - **验收**：① 与标准 HF 实现前向数值误差 `< 1e-5`；② 同一小语料对比实验，M5 现代版比 M4 经典版收敛更快、Loss 更低。
+- [x] **M5：逐件升级为「2026 现代稠密架构」（对齐 MiniMind-3 / Qwen3，全部 9 处改动）**
+  - **怎么做**：纯 PyTorch 定型主力现代骨架 [llm_modern.py](../src/llm_lab/model/llm_modern.py)（Pre-RMSNorm、RoPE `rotate_half` + `rope_theta=1e6` + YaRN 预留钩子、SwiGLU、GQA、逐头 QK-Norm、全线性层去 bias、预训练 `dropout=0`、词表权重共享与融合 SDPA / 手写双路径）+ [hf_export.py](../src/llm_lab/model/hf_export.py) 对接 HF `Qwen3ForCausalLM` + 本地 1000 步主擂台、4 项满配单变量消融与 200 步 QK-Norm 高学习率压测（[run_m5_arena.py](../scripts/run_m5_arena.py)），见 [M5 学习笔记](./M5-modern-llm/README.md)。
+  - **验收**：① `tiny_15m`（`tie=True/False`）与 `base_64m` 导出为官方 HF `Qwen3ForCausalLM` 全量 logits 与 Loss 误差均为 **`0.00e+00`**，融合 SDPA vs 手写误差 `1.91e-6` / `4.17e-6`，因果误差 `0.0`，346 项单测全绿；② 本地 1000 步同配方擂台 `M5-modern`（14.16M，少 9% 参数）`Val Loss = 5.3834` / **`Val BPB = 2.3998`**，全面击穿 `M4-classic` 的 `2.5550`（`-0.1552 BPB`）；消融证实 RoPE 独占 79% 收益、SwiGLU 同参稳赢、GQA 省 3 倍 KV 几乎不掉分、QK-Norm 将高学习率注意力打分峰值压低 100 倍（`940.12 → 9.36`）。
 
 - [x] **M6：基础预训练（产出 V1 底座模型）**
   - **怎么做**：沉淀可复用单卡预训练引擎（`src/llm_lab/train/` + `scripts/run_pretrain.py`，含梯度累积、BF16/FP16+GradScaler、Warmup+Cosine、按 `step` O(1) 确定性续训、Loss Spike 守护与 HF 自动导出）→ Colab CPU 拉取清洗并防泄露打包 1.223B Token V1 语料 → Colab L4 跑完 `base_64m`（61.36M）1 Epoch（9,330 步），配套本地流式试玩脚本 `scripts/play_base.py`，见 [M6 学习笔记](./M6-pretrain/README.md)。
   - **验收**：全程 `NaN=0`、`spike_count=0`；冻结 `val.bin`（723,605 目标）同窗 `seq_len=256` 全量 `Val BPB = 1.2386`（`seq_len=1024` 为 `1.1537`）；HF `Qwen3ForCausalLM` 导出误差 `0.000e+00`；本地 Apple M5 可 22～34 tok/s 流式续写通顺中文段落。
 
-- [ ] **M7：SFT 对话微调（产出 V1 对话模型）**
-  - **怎么做**：定义标准对话模板、手写 **Assistant Loss Masking**（只对助手回答算 Loss）、准备干净中文对话数据在 Colab 跑完微调 + 写终端聊天脚本。
-  - **验收**：可进行多轮中文问答，回答完主动停止，不再自顾自续写。
+- [x] **M7：SFT 对话微调（产出 V1 对话模型）**
+  - **怎么做**：实现标准 ChatML 逐段编解码与 1-Token 错位 **Assistant Loss Masking**（`src/llm_lab/chat/` + 流式 UTF-8 生成 + HF `chat_template` 导出）→ 构建 90K 中文优先 V1 SFT 数据集（10 条硬清洗规则 + 内嵌 M8 冻结考卷 13-gram 强拦截 + 250 条 `llm-lab assistant` 自我认知）→ Colab L4 上基于 `V1-M6-base` 跑完 2 Epoch（2,756 步，步内有效助手 Token 精确归一化 + Dynamic Padding）→ 配套本地多轮聊天脚本 `scripts/chat.py`，见 [M7 学习笔记](./M7-sft/README.md)。
+  - **验收**：M8 考卷 13-gram 二次复检 `0/90,000`；`sft_val_loss` 从 `2.7380 → 2.0274` 单调收敛；冻结 `val.bin` 防遗忘 `ΔBPB = +0.0431`（`1.1968` @1024 / `1.2891` @256）；20 题多轮实测自然停止率 `90%@512`（0 例自顾自扮演 `user` 续写）；HF `Qwen3ForCausalLM` 导出误差 `0.000e+00`，本地 Apple M5 可 `~69 tok/s` 离线流畅多轮聊天。
 
-- [ ] **M8：搭建基础考场（产出 V1 成绩单）**
-  - **怎么做**：实现固定验证集 **BPB**（跨词表可比）+ 接入小模型基准评测（C-Eval/CMMLU 子集、常识选择题，参考 SmolLM2 / MiniMind-3）+ 自动化格式遵循测试。
-  - **验收**：一条命令出表，在 `docs/benchmarks.md` 记录 V1 基准分数。
+- [x] **M8：搭建基础考场（产出 V1 成绩单）**
+  - **怎么做**：构建并冻结 1,160 题中文优先基础考卷（`data/eval/`，含 1,000 道权威公开四选一 `C-Eval/CMMLU/C3/ARC-Easy/HellaSwag` + 80 道原创中文 IFEval-Lite 格式题 + 80 道原创四则/CMATH 小学数学题，`manifest.json` 锁 SHA-256）+ 轻量 **13-gram 污染审计器**（`scripts/check_eval_contamination.py`，已联动 M7 拦截 55 条污染样本）+ 纯 PyTorch 自研考场引擎与一键 CLI（`src/llm_lab/eval/` + `scripts/run_eval.py`，原生 `.pt` 与 HF 目录通吃、Cloze UTF-8 字节归一化似然与严格防放水批卷），见 [M8 学习笔记](./M8-eval/README.md)。
+  - **验收**：原生 `.pt` vs HF 导出同考误差 `0.00e+00`、792 项全量回归通过；完成 `V1-M6-base`（BPB `1.1537` / 选择 `33.0%` / 格式 `15.0%` / 算术 `0.0%`）与 `V1-M7-sft`（BPB `1.1968` / 选择 `33.2%` Chat · `34.7%` 纯文本 · C3 `49.5%` / 格式 `16.2%` · 停止率 `75.0%` / 算术 `1.2%` · 停止率 `85.0%`）全量建榜并写入 [docs/benchmarks.md](./benchmarks.md)。
 
 ---
 

@@ -6,9 +6,9 @@
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
 | `M2-minimal` | 9.44M (768 维裸骨架) | 无注意力/FFN 权重共享最小基线（500 步 / 2.05M tok） | 6.5296 | 6.8269 | **3.0433** | - | - | - | [SwanLab](https://swanlab.cn/@sirui_chen/llm-lab/runs/40rqgkyf) |
 | `M4-classic` | 15.56M (本地) | 经典 GPT-2（Pre-LN + 绝对位置 + MHA + 4D GELU，1000 步 / 4.10M tok） | 5.0053 | 5.7315 | **2.5550** | - | - | - | [SwanLab](https://swanlab.cn/@sirui_chen/llm-lab/runs/ipqsuh7q) |
-| `M5-modern` | 14.16M (本地) | 现代 9 项稠密架构（对比 M4，同配方 1000 步） | - | - | - | - | - | - | 待运行 |
-| `V1-M6-base` | 61.36M | 首轮基础预训练底座（L4 BF16 · 1.223B tok / 9,330 步 · 0 Spike） | 2.3483 | 2.7785 (256) / 2.5880 (1024) | **1.2386** (256) / **1.1537** (1024) | - | - | - | [SwanLab](https://swanlab.cn/@sirui_chen/llm-lab/runs/c9u7uaps) |
-| `V1-M7-sft` | 61.36M | 首轮中文 SFT 对话微调 | - | - | - | - | - | - | 待运行 |
+| `M5-modern` | 14.16M (本地) | 现代 9 项稠密架构（Pre-RMSNorm + RoPE + SwiGLU + GQA 6:2 + QK-Norm + SDPA，同配方 1000 步 / 4.10M tok） | 4.5660 | 5.3834 | **2.3998** | - | - | - | 击穿 M4 `-0.1552 BPB` · [M5 复盘](./M5-modern-llm/README.md) · [SwanLab](https://swanlab.cn/@sirui_chen/llm-lab/runs/qbu9m4q2) |
+| `V1-M6-base` | 61.36M | 首轮基础预训练底座（L4 BF16 · 1.223B tok / 9,330 步 · 0 Spike） | 2.3483 | 2.7785 (256) / 2.5880 (1024) | **1.2386** (256) / **1.1537** (1024) | **33.0%** (`margin -0.1737`) | 15.0% (`stop 0.0%`) | 0.0% (算术) | [M8 复盘](./M8-eval/README.md) · [SwanLab](https://swanlab.cn/@sirui_chen/llm-lab/runs/c9u7uaps) |
+| `V1-M7-sft` | 61.36M | 首轮中文 ChatML SFT（90K 干净对话 / M8 13-gram 0 泄露 · L4 BF16 2 Epoch / 2,756 步） | 2.1357 | 2.0274 (sft) | **1.2891** (256) / **1.1968** (1024) | **33.2%** (Chat) / **34.7%** (纯文本) | **16.2%** (`stop 75.0%`) | **1.2%** (算术 · `stop 85.0%`) | 停止率 90%@512 · [M8 复盘](./M8-eval/README.md) · [SwanLab](https://swanlab.cn/@sirui_chen/llm-lab/runs/dwv1i7v4) |
 | `V2-M9-anneal` | 61.36M | 高质量配比 + WSD 退火冲刺 | - | - | - | - | - | - | 待运行 |
 | `V2-M10-think` | 61.36M | 混合思考 + 工具格式冷启动 SFT | - | - | - | - | - | - | 待运行 |
 | `V2-M11-dpo` | 61.36M | 手写 DPO 偏好对齐 | - | - | - | - | - | - | 待运行 |
@@ -105,3 +105,24 @@ $$\text{Val BPB} = \frac{\text{Val Loss}}{\ln 2 \times \text{bytes\_per\_token}}
 - **实测验算示例（`M4-classic`）**：
   $$\text{Val BPB} = \frac{5.7315}{0.693147 \times 3.236315} \approx \mathbf{2.5550}$$
   原始 UTF-8 文本每字节占 `8 bit`，`2.5550 BPB` 意味着模型已经能把未见过的验证集文本无损压缩到平均每字节约 `2.56 bit`（越低说明预测越准）。
+
+### 3. `常识/知识均分`（M8 冻结 1,000 题 Cloze 字节归一化似然打分）
+
+- **冻结考卷构成（`data/eval/choices_v1.jsonl`，随机盲猜基线 `25.0%`）**：
+  - 中文 800 题（80%）：`C-Eval`（`val` 300 题 / 52 科）+ `CMMLU`（`test` 300 题 / 67 科）+ `C3`（`validation` 200 题，对话 100 + 短文 100）；
+  - 英文 200 题（20%）：`ARC-Easy`（`test` 100 题）+ `HellaSwag`（`validation` 100 题）；
+  - 全卷通过 `data/eval/manifest.json` 锁定 SHA-256，并在 M7 起配合 **13-gram 污染审计器**保证训练语料零泄露。
+- **为什么用「完整候选答案条件似然 ÷ UTF-8 字节数」而非 `A/B/C/D` 单字母？**
+  百 M 级以下小模型难以涌现“知识 → 字母选项映射”，直接测 `P("A")..P("D")` 往往退化成 ~25% 噪声。M8 对每个候选完整文本计算 FP32 `log_softmax` + FP64 累加的条件对数似然 $\text{raw\_ll}_k$，再除以候选原文 UTF-8 字节数 $B_k$：
+  $$\text{norm\_score}_k = \frac{\text{raw\_ll}_k}{B_k} \quad (\text{nat / UTF-8 byte})$$
+  取最大者作为预测（主指标 **`acc_norm`**，1,000 题总分标准误约 `±1.5%`），同时报告对小模型极度灵敏的连续指标 **`mean_margin`**（正确选项每字节得分减去最强错误干扰项得分）。对 SFT/Chat 模型同时报告 ChatML 主口径与纯文本对照口径。
+
+### 4. `格式遵循`（M8 原创中文 IFEval-Lite 80 题）
+
+- **考卷与考法（`data/eval/format_v1.jsonl`）**：原创 80 题（天然 0 外部语料污染），覆盖结构化 JSON/KV、列表与段句数、字数区间、首尾锚点、必含/禁用词与组合约束 6 大类共 17 种纯 Python 确定性规则；统一 **`temperature=0.0` 贪婪解码**（`max_new_tokens=160`）。
+- **判分口径**：单题所有子约束 **100% 全部通过**才记分（`prompt_strict_acc`），同步报告子规则通过率 `inst_strict_acc` 与主动停止率 `natural_stop_rate`（避免 Base 模型靠“未含禁用词”等负向规则偶中造成的误读）。
+
+### 5. `算术/工具正确率`（M8 80 题严格最终数值判分，预留 M10/M13 工具槽位）
+
+- **考卷与考法（`data/eval/math_v1.jsonl`）**：原创确定性四则算式 40 题（加减/乘除/两步混合）+ 公开中文小学应用题 `weitianwen/cmath` `validation` 40 题（1～3 年级 24 题 + 4～6 年级 16 题）；统一 **`temperature=0.0` 贪婪解码**（`max_new_tokens=128`）。
+- **防放水判分**：按 4 级优先级（`\boxed{...}` → 显式 `答案：` 标记 → 末等号 `=` 右值 → 末行/全文末数字）只抽取**唯一最终数值**；显式拒绝复读除法算式（如 `132 / 6 = ?`）、未化简整除假分数与行首列表序号（如 `14. ...`），校验百分号单位一致且绝对误差 `<= 1e-6` 才判对。V1 阶段仅测纯心算（标注 `算术`），M10/M13 接入计算器与多轮工具调用后同表扩展。详情见 [M8 学习与复盘笔记](./M8-eval/README.md)。

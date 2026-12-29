@@ -5,13 +5,14 @@ import random
 import re
 
 _DECIMAL = r"[+-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)"
-_NUMBER = rf"{_DECIMAL}(?:[ \t]*/[ \t]*{_DECIMAL}|[%％])?"
+_NUMBER = rf"{_DECIMAL}(?:/{_DECIMAL}|[%％])?"
 _START = r"(?=[+-]?(?:\d|\.\d))"
-_END = r"(?![\d/%％]|[.,]\d|[eE][+-]?\d|[ \t]*(?:/|[+*×÷-][ \t]*\d))"
+_END = r"(?![\d/%％]|[.,]\d|[eE][+-]?\d|[ \t]*(?:[/=]|[+*×÷-][ \t]*\d))"
 _BOX = re.compile(r"\\boxed\{([^{}]*)\}")
 _MARK = re.compile(r"(?:(?:最终答案|答案|结果)[是为：:\s]*|答[：:\s]+)" + _START)
 _EQUAL = re.compile(r"=\s*" + _START)
 _PLAIN = re.compile(r"(?<![\d./+%-])(?<!\d,)" + _NUMBER + _END)
+_LIST_PREFIX = re.compile(r"^[^\S\r\n]*\d+[.、)][^\S\r\n]+(?=[^\s\d])", re.MULTILINE)
 
 
 def parse_numeric_value(raw: str) -> float | None:
@@ -40,6 +41,7 @@ def extract_final_number(text: str) -> tuple[str | None, float | None]:
             raw = match.group() if match else None
             break
     else:
+        text = _LIST_PREFIX.sub("", text)
         tail = text.strip().splitlines()
         last_line = tail[-1] if tail else ""
         numbers = _PLAIN.findall(last_line if re.search(r"\d", last_line) else text)
@@ -61,8 +63,21 @@ def verify_math_item(response: str, item: dict) -> dict:
     if gold is None:
         raise ValueError("缺少有效的标准答案")
     same_unit = (raw or "").endswith(("%", "％")) == answer.endswith(("%", "％"))
+    passed = same_unit and is_math_equivalent(value, gold)
+    if passed and raw and "/" in raw and "/" not in answer:
+        # 小数只接受非复读的最简分数，不能把待计算的除法当作结果。
+        question = "".join(str(item.get("question_raw", "")).split())
+        try:
+            numerator, denominator = map(int, raw.replace(",", "").split("/"))
+        except ValueError:
+            passed = False
+        else:
+            passed = (
+                "." in answer and raw != question and abs(denominator) != 1
+                and math.gcd(numerator, denominator) == 1
+            )
     return {
-        "passed": same_unit and is_math_equivalent(value, gold),
+        "passed": passed,
         "pred_raw": raw,
         "pred_value": value,
         "answer_value": gold,
