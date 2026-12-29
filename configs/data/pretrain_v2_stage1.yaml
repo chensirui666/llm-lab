@@ -1,0 +1,37 @@
+stage: 1
+target_total_mb: 4800.0
+seed: 42
+shuffle_buffer_size: 4000
+diag_val_ratio: 0.0
+diag_val_max_mb: 0.0
+
+categories:
+  zh_general:
+    ratio: 0.48
+    kind: zh
+    sources:
+      - {repo: opencsg/Fineweb-Edu-Chinese-V2.1, path: "4_5", format: parquet, text_field: text}
+  zh_wiki:
+    ratio: 0.18
+    kind: zh
+    sources:
+      - {repo: wikimedia/wikipedia, path: 20231101.zh, format: parquet, text_field: text}
+      - {repo: lars1234/baidu-baike-dataset, path: 563w_baidubaike.json, format: jsonl}
+  code:
+    ratio: 0.14
+    kind: code
+    sources:
+      - {repo: openbmb/UltraData-Code, path: data/UltraData-Code-L2/py, format: parquet}
+      - {repo: codeparrot/codeparrot-clean, path: "", glob: "file-*.json.gz", format: jsonl}
+  en_general:
+    ratio: 0.12
+    kind: en
+    sources:
+      - {repo: openbmb/Ultra-FineWeb, path: data/ultrafineweb_en, format: parquet}
+      - {repo: wikimedia/wikipedia, path: 20231101.en, format: parquet, text_field: text}
+  math:
+    ratio: 0.08
+    kind: math
+    sources:
+      - {repo: HuggingFaceTB/finemath, path: finemath-4plus, format: parquet, text_field: text}
+      - {repo: project-numina/NuminaMath-1.5, path: data, format: parquet, extractor: problem_solution}

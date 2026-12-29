@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from functools import partial
+from functools import cache, partial
 from typing import Any
 
 import torch
@@ -13,6 +13,58 @@ from torch import nn
 from .attention import scaled_dot_product_attention_manual
 from .config import ModelConfig
 from .minimal_lm import LMOutput, init_lm_weights
+
+
+def compute_document_ids_and_positions(
+    input_ids: torch.Tensor, eos_token_id: int = 0
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """EOS 仍在本篇，下一位才递增篇号并重置篇内位置。"""
+    if input_ids.ndim != 2 or input_ids.numel() == 0:
+        raise ValueError("input_ids 必须是非空的 [batch, seq_len] 张量")
+    starts = F.pad(input_ids[:, :-1] == eos_token_id, (1, 0), value=False)
+    positions = torch.arange(input_ids.size(1), device=input_ids.device)
+    offsets = torch.where(starts, positions, 0).cummax(dim=1).values
+    return starts.cumsum(dim=1), positions - offsets
+
+
+def mask_cross_document_targets(
+    input_ids: torch.Tensor,
+    targets: torch.Tensor,
+    eos_token_id: int = 0,
+    ignore_index: int = -100,
+) -> torch.Tensor:
+    """仅屏蔽从 EOS 预测下一篇首字的目标，保留正文对 EOS 的预测。"""
+    if targets.shape != input_ids.shape:
+        raise ValueError("targets 的形状必须与 input_ids 一致")
+    return targets.masked_fill(input_ids == eos_token_id, ignore_index)
+
+
+def build_document_causal_mask(doc_ids: torch.Tensor) -> torch.Tensor:
+    """返回 [B, 1, T, T]，True 表示同篇且不晚于查询位置。"""
+    if doc_ids.ndim != 2 or doc_ids.numel() == 0:
+        raise ValueError("doc_ids 必须是非空的 [batch, seq_len] 张量")
+    same_doc = doc_ids.unsqueeze(2) == doc_ids.unsqueeze(1)
+    return same_doc.tril_().unsqueeze(1)
+
+
+def compute_z_loss(
+    logits: torch.Tensor,
+    targets: torch.Tensor,
+    ignore_index: int = -100,
+    reduction: str = "mean",
+) -> tuple[torch.Tensor, int]:
+    """只对有效目标在 FP32 下计算未加权的 log(Z)²。"""
+    if reduction not in ("mean", "sum"):
+        raise ValueError("reduction 必须是 mean 或 sum")
+    if logits.shape[:-1] != targets.shape:
+        raise ValueError("targets 的形状必须与 logits 的非词表维度一致")
+    valid = targets != ignore_index
+    count = int(valid.sum().item())
+    if not count:
+        return logits.float().sum() * 0.0, 0
+    scores = logits if count == targets.numel() else logits[valid]
+    squared = torch.logsumexp(scores.float(), dim=-1).pow(2)
+    return (squared.mean() if reduction == "mean" else squared.sum()), count
 
 
 class RMSNorm(nn.Module):
@@ -86,6 +138,118 @@ def repeat_kv(hidden_states: torch.Tensor, n_rep: int) -> torch.Tensor:
     return expanded.reshape(batch, kv_heads * n_rep, seq_len, head_dim)
 
 
+def _validate_backend(backend: str) -> None:
+    if backend not in ("auto", "flex", "sdpa_4d", "manual"):
+        raise ValueError(f"未知 doc_mask_backend：{backend!r}")
+
+
+def _check_flex(device: torch.device, seq_len: int, dropout: float) -> None:
+    if device.type != "cuda" or not torch.cuda.is_available():
+        raise RuntimeError("FlexAttention 需要 CUDA")
+    if dropout != 0.0:
+        raise RuntimeError("FlexAttention 要求 attention dropout 为 0")
+    # 旧版内核可能在尾块越界，不能靠捕获异常恢复 CUDA 上下文。
+    major, minor = torch.__version__.split(".")[:2]
+    if (int(major), int(minor)) < (2, 6) and seq_len % 128:
+        raise RuntimeError("旧版 FlexAttention 要求 seq_len 是 128 的倍数")
+
+
+def _document_block_mask(doc_ids: torch.Tensor) -> Any:
+    batch, length = doc_ids.shape
+
+    def allowed(b, h, i, j):
+        return (j <= i) & (doc_ids[b, i] == doc_ids[b, j])
+
+    try:
+        from torch.nn.attention.flex_attention import create_block_mask
+
+        return create_block_mask(
+            allowed, B=batch, H=None, Q_LEN=length, KV_LEN=length, device=doc_ids.device
+        )
+    except Exception as exc:
+        raise RuntimeError(f"FlexAttention 构建 BlockMask 失败：{exc}") from exc
+
+
+@cache
+def _compiled_flex() -> Any:
+    """仅缓存编译入口，掩码始终由当前 batch 提供。"""
+    from torch.nn.attention.flex_attention import flex_attention
+
+    return torch.compile(flex_attention, fullgraph=True)
+
+
+def _flex_attention(q, k, v, block_mask):
+    try:
+        if torch.compiler.is_compiling():
+            from torch.nn.attention.flex_attention import flex_attention
+
+            return flex_attention(q, k, v, block_mask=block_mask)
+        return _compiled_flex()(q, k, v, block_mask=block_mask)
+    except Exception as exc:
+        raise RuntimeError(f"FlexAttention 不支持当前环境或形状：{exc}") from exc
+
+
+def probe_flex_attention_support(
+    model: ModernLLM,
+    batch_size: int,
+    seq_len: int,
+    device: torch.device | str,
+    dtype: torch.dtype,
+) -> tuple[bool, str]:
+    """用独立 Q/K/V 探测真实 GQA 形状的编译前后向，不读写模型梯度。"""
+    try:
+        device = torch.device(device)
+        attn = model.layers[0].self_attn
+        _check_flex(device, seq_len, attn.attn_dropout_p)
+        if batch_size < 1 or not 1 <= seq_len <= attn.max_seq_len:
+            return False, "batch_size 或 seq_len 超出模型范围"
+        if dtype not in (torch.float32, torch.float16, torch.bfloat16):
+            return False, f"不支持的 FlexAttention dtype：{dtype}"
+
+        generator = torch.Generator(device=device).manual_seed(0)
+
+        def sample(heads):
+            return torch.randn(
+                batch_size, seq_len, heads, attn.head_dim,
+                dtype=dtype, device=device, generator=generator,
+            ).transpose(1, 2)
+
+        with (
+            torch.inference_mode(False),
+            torch.enable_grad(),
+            torch.autocast("cuda", enabled=False),
+        ):
+            q = sample(attn.num_heads).requires_grad_()
+            k = sample(attn.num_key_value_heads).requires_grad_()
+            v = sample(attn.num_key_value_heads).requires_grad_()
+            upstream = sample(attn.num_heads)
+            rows = torch.arange(batch_size, device=device)[:, None]
+            cols = torch.arange(seq_len, device=device)
+            docs = (cols + rows) // max(1, seq_len // 3)
+            mask = build_document_causal_mask(docs)
+            block = _document_block_mask(docs)
+
+            def run(flex):
+                keys = repeat_kv(k, attn.num_key_value_groups)
+                values = repeat_kv(v, attn.num_key_value_groups)
+                if flex:
+                    out = _flex_attention(q, keys, values, block)
+                else:
+                    out = F.scaled_dot_product_attention(q, keys, values, attn_mask=mask)
+                return out.detach(), *torch.autograd.grad(out, (q, k, v), upstream)
+
+            reference = run(False)
+            actual = run(True)
+            tol = {torch.float32: 1e-4, torch.float16: 5e-3, torch.bfloat16: 4e-2}[dtype]
+            for result, expected in zip(actual, reference, strict=True):
+                if not torch.isfinite(result).all():
+                    return False, "FlexAttention 输出或梯度非有限"
+                torch.testing.assert_close(result, expected, atol=tol, rtol=tol)
+        return True, "FlexAttention 编译前向与反向均通过 SDPA 数值核验"
+    except Exception as exc:  # noqa: BLE001 - 编译器及设备后端可能抛出各自的异常类型
+        return False, f"FlexAttention 探针失败：{type(exc).__name__}: {exc}"
+
+
 class SwiGLU(nn.Module):
     """用 SiLU 门控逐位置调节上投影的输出。"""
 
@@ -142,6 +306,10 @@ class ModernAttention(nn.Module):
         position_embeddings: tuple[torch.Tensor, torch.Tensor],
         use_sdpa: bool | None = None,
         return_attn_weights: bool = False,
+        *,
+        attention_mask: torch.Tensor | None = None,
+        block_mask: Any = None,
+        doc_mask_backend: str = "auto",
     ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         """返回 [B, T, D] 的输出，可选同时返回 dropout 前的权重 [B, H, T, T]。"""
         if hidden_states.ndim != 3:
@@ -178,20 +346,45 @@ class ModernAttention(nn.Module):
         k = repeat_kv(k, self.num_key_value_groups)
         v = repeat_kv(v.transpose(1, 2), self.num_key_value_groups)
 
-        if (use_sdpa if use_sdpa is not None else self.use_sdpa) and not return_attn_weights:
+        use_sdpa = self.use_sdpa if use_sdpa is None else use_sdpa
+        if doc_mask_backend != "auto":
+            _validate_backend(doc_mask_backend)
+        if attention_mask is not None:
+            if (
+                attention_mask.shape != (batch, 1, seq_len, seq_len)
+                or attention_mask.dtype != torch.bool
+            ):
+                raise ValueError("attention_mask 必须是 [B, 1, T, T] 布尔张量")
+            use_sdpa = doc_mask_backend != "manual"
+        if block_mask is not None or doc_mask_backend == "flex":
+            _check_flex(q.device, seq_len, self.attn_dropout_p)
+            if return_attn_weights:
+                raise RuntimeError("FlexAttention 不支持返回注意力权重")
+            if getattr(block_mask, "shape", ()) != (batch, 1, seq_len, seq_len):
+                raise RuntimeError("FlexAttention 需要当前 batch 的 [B, 1, T, T] BlockMask")
+            if attention_mask is not None or doc_mask_backend not in ("auto", "flex"):
+                raise ValueError("block_mask 与稠密注意力掩码或后端冲突")
+            # autocast 下 QK-Norm 的 FP32 权重可能提升 Q/K 精度，Flex 要求三者一致。
+            context = _flex_attention(q.to(v.dtype), k.to(v.dtype), v, block_mask)
+        elif use_sdpa and not return_attn_weights:
             context = F.scaled_dot_product_attention(
                 q,
                 k,
                 v,
+                attn_mask=attention_mask,
                 dropout_p=self.attn_dropout_p if self.training else 0.0,
-                is_causal=True,
+                is_causal=attention_mask is None,
             )
         else:
             context, attn_weights = scaled_dot_product_attention_manual(
                 q,
                 k,
                 v,
-                causal_mask=self.causal_mask[:seq_len, :seq_len],
+                causal_mask=(
+                    self.causal_mask[:seq_len, :seq_len]
+                    if attention_mask is None
+                    else attention_mask
+                ),
                 dropout_p=self.attn_dropout_p,
                 training=self.training,
             )
@@ -217,9 +410,18 @@ class ModernBlock(nn.Module):
         hidden_states: torch.Tensor,
         position_embeddings: tuple[torch.Tensor, torch.Tensor],
         use_sdpa: bool | None = None,
+        *,
+        attention_mask: torch.Tensor | None = None,
+        block_mask: Any = None,
+        doc_mask_backend: str = "auto",
     ) -> torch.Tensor:
         hidden_states = hidden_states + self.self_attn(
-            self.input_layernorm(hidden_states), position_embeddings, use_sdpa=use_sdpa
+            self.input_layernorm(hidden_states),
+            position_embeddings,
+            use_sdpa=use_sdpa,
+            attention_mask=attention_mask,
+            block_mask=block_mask,
+            doc_mask_backend=doc_mask_backend,
         )
         hidden_states = hidden_states + self.mlp(self.post_attention_layernorm(hidden_states))
         return hidden_states
@@ -267,6 +469,14 @@ class ModernLLM(nn.Module):
         targets: torch.Tensor | None = None,
         ignore_index: int = -100,
         use_sdpa: bool | None = None,
+        *,
+        doc_ids: torch.Tensor | None = None,
+        position_ids: torch.Tensor | None = None,
+        block_mask: Any = None,
+        doc_mask_backend: str = "auto",
+        z_loss_weight: float = 0.0,
+        loss_reduction: str = "mean",
+        return_loss_stats: bool = False,
     ) -> LMOutput:
         if input_ids.ndim != 2:
             raise ValueError("input_ids 应为形状 [batch, seq_len] 的二维张量")
@@ -276,20 +486,97 @@ class ModernLLM(nn.Module):
         if targets is not None and targets.shape != input_ids.shape:
             raise ValueError("targets 的形状必须与 input_ids 一致")
 
-        position_embeddings = self.freqs_cos[:seq_len], self.freqs_sin[:seq_len]
+        if (
+            type(z_loss_weight) not in (int, float)
+            or not math.isfinite(z_loss_weight)
+            or z_loss_weight < 0
+        ):
+            raise ValueError("z_loss_weight 必须是有限非负数")
+        if loss_reduction not in ("mean", "sum"):
+            raise ValueError("loss_reduction 必须是 mean 或 sum")
+        _validate_backend(doc_mask_backend)
+        if doc_ids is not None and doc_ids.shape != input_ids.shape:
+            raise ValueError("doc_ids 的形状必须与 input_ids 一致")
+        if position_ids is None:
+            position_embeddings = self.freqs_cos[:seq_len], self.freqs_sin[:seq_len]
+        else:
+            if position_ids.shape != input_ids.shape or position_ids.dtype not in (
+                torch.int32, torch.int64
+            ):
+                raise ValueError("position_ids 必须是与 input_ids 形状一致的整数索引")
+            if ((position_ids < 0) | (position_ids >= self.config.max_seq_len)).any():
+                raise ValueError("position_ids 必须在 [0, max_seq_len) 内")
+            position_embeddings = self.freqs_cos[position_ids], self.freqs_sin[position_ids]
+
+        attention_mask = None
+        if block_mask is not None and doc_mask_backend not in ("auto", "flex"):
+            raise ValueError("block_mask 仅适用于 auto 或 flex")
+        if doc_mask_backend == "flex" or block_mask is not None:
+            _check_flex(input_ids.device, seq_len, self.layers[0].self_attn.attn_dropout_p)
+            if block_mask is None:
+                if doc_ids is None:
+                    raise RuntimeError("FlexAttention 需要 doc_ids 或 block_mask")
+                block_mask = _document_block_mask(doc_ids)
+        elif doc_ids is not None:
+            attention_mask = build_document_causal_mask(doc_ids)
+
         hidden = self.emb_dropout(self.embed_tokens(input_ids))
         for layer in self.layers:
-            hidden = layer(hidden, position_embeddings, use_sdpa=use_sdpa)
+            hidden = layer(
+                hidden,
+                position_embeddings,
+                use_sdpa=use_sdpa,
+                attention_mask=attention_mask,
+                block_mask=block_mask,
+                doc_mask_backend=doc_mask_backend,
+            )
         logits = self.lm_head(self.norm(hidden))
-        loss = None
-        if targets is not None:
-            # 数据加载器已将目标错开一位。
+        if targets is None:
+            return LMOutput(logits=logits)
+
+        if z_loss_weight == 0.0 and loss_reduction == "mean" and not return_loss_stats:
+            # 默认路径不把计数拉回 CPU，避免 .item() 同步设备或中断编译。
+            # 仅在整批忽略时给 CE 一个合法类别，随后将标量和梯度一并置零。
+            empty = (targets != ignore_index).sum() == 0
+            if self.config.vocab_size == 1 and ignore_index == 0:
+                # 唯一合法类别也被忽略，sum 在空集上直接给出可反传的零。
+                loss = F.cross_entropy(
+                    logits.float().reshape(-1, 1), targets.reshape(-1),
+                    ignore_index=ignore_index, reduction="sum",
+                )
+                return LMOutput(logits=logits, loss=loss)
+            safe_targets = targets.masked_fill(empty, 0 if ignore_index != 0 else 1)
             loss = F.cross_entropy(
+                logits.float().reshape(-1, logits.size(-1)),
+                safe_targets.reshape(-1),
+                ignore_index=ignore_index,
+            )
+            return LMOutput(logits=logits, loss=loss.masked_fill(empty, 0.0))
+
+        z_loss_raw = None
+        if z_loss_weight > 0:
+            z_loss_raw, valid_tokens = compute_z_loss(logits, targets, ignore_index, loss_reduction)
+        else:
+            valid_tokens = int((targets != ignore_index).sum().item())
+        if valid_tokens == 0:
+            ce_loss = z_loss_raw if z_loss_raw is not None else logits.float().sum() * 0.0
+        else:
+            # 数据加载器已将目标错开一位。
+            ce_loss = F.cross_entropy(
                 logits.float().reshape(-1, logits.size(-1)),
                 targets.reshape(-1),
                 ignore_index=ignore_index,
+                reduction=loss_reduction,
             )
-        return LMOutput(logits=logits, loss=loss)
+        loss = ce_loss if z_loss_raw is None else ce_loss + z_loss_weight * z_loss_raw
+        return LMOutput(
+            logits=logits,
+            loss=loss,
+            ce_loss=ce_loss,
+            z_loss_raw=z_loss_raw,
+            valid_tokens=valid_tokens,
+            max_logit=logits.detach().abs().max().item(),
+        )
 
     @torch.inference_mode()
     def generate(

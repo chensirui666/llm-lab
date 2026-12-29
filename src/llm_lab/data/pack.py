@@ -98,9 +98,12 @@ def pack_jsonl_to_bin(
     output_bin: Path,
     eos_token_id: int = EOS_TOKEN_ID,
     batch_size: int = 2048,
+    *,
+    forbid_all_special_tokens: bool = False,
 ) -> dict:
     """按文档顺序写入正文和一个 EOS。总数、领域 Token 数与 bytes_per_token 均含 EOS。"""
-    return _pack([jsonl_path], tokenizer_path, output_bin, eos_token_id, batch_size, legacy=True)
+    return _pack([jsonl_path], tokenizer_path, output_bin, eos_token_id, batch_size,
+                 legacy=True, forbid_all_special_tokens=forbid_all_special_tokens)
 
 
 def pack_jsonl_files_to_bin(
@@ -109,9 +112,12 @@ def pack_jsonl_files_to_bin(
     output_bin: Path,
     eos_token_id: int = EOS_TOKEN_ID,
     batch_size: int = 2048,
+    *,
+    forbid_all_special_tokens: bool = False,
 ) -> dict:
     """按传入顺序打包多个文件，source_sha256 覆盖顺序拼接的原始字节。"""
-    return _pack(jsonl_paths, tokenizer_path, output_bin, eos_token_id, batch_size, legacy=False)
+    return _pack(jsonl_paths, tokenizer_path, output_bin, eos_token_id, batch_size,
+                 legacy=False, forbid_all_special_tokens=forbid_all_special_tokens)
 
 
 def _documents(
@@ -150,6 +156,7 @@ def _pack(
     batch_size: int,
     *,
     legacy: bool,
+    forbid_all_special_tokens: bool,
 ) -> dict:
     if not paths:
         raise ValueError("至少需要一个 JSONL 文件")
@@ -162,6 +169,7 @@ def _pack(
     by_category = {}
     started = last_log = monotonic()
     documents = _documents(paths, source_hash)
+    forbidden = set(SPECIAL_TOKEN_TO_ID.values())
     with TemporaryDirectory(dir=output_bin.parent) as tmp:
         staged = Path(tmp) / "tokens.bin"
         with staged.open("wb") as dest:
@@ -169,6 +177,8 @@ def _pack(
                 texts = [text for _, _, _, text in batch]
                 for row, ids in zip(batch, tok.encode_batch(texts), strict=True):
                     path, line_no, category, text = row
+                    if forbid_all_special_tokens and not forbidden.isdisjoint(ids):
+                        raise ValueError(f"{path}:{line_no} 正文含保留控制符 (special_token)")
                     if eos_token_id in ids:
                         raise ValueError(f"{path}:{line_no} 正文含 EOS，无法区分文档边界")
                     ids.append(eos_token_id)

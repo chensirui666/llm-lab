@@ -1,4 +1,4 @@
-"""匿名 HTTP 分段读取 HF 数据集。只列当前目录的一页，只解码所需正文列。"""
+"""匿名 HTTP 分段读取 HF 数据集，按页遍历目录，只解码所需正文列。"""
 
 from __future__ import annotations
 
@@ -11,11 +11,15 @@ import time
 import zlib
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from fnmatch import fnmatchcase
 from http.client import HTTPException
 from itertools import chain
 from pathlib import Path
 from urllib.error import HTTPError
+from urllib.parse import quote
 from urllib.request import Request, urlopen
+
+from .clean import contains_special_token
 
 _HUB = "https://huggingface.co"
 PARQUET_BUFFER_SIZE = 8 * 1024**2
@@ -76,16 +80,45 @@ class _RangeFile(io.RawIOBase):
         return data
 
 
+_JSON = (".jsonl", ".jsonl.gz", ".json", ".json.gz")
+_FORMATS = {"jsonl": _JSON, "parquet": (".parquet",), "auto": (*_JSON, ".parquet")}
+_QA_FIELDS = ("instruction", "input", "output", "question", "answer", "messages", "conversations")
+
+
 def _shards(source: dict, seed: int) -> Iterator[dict]:
-    url = f"{_HUB}/api/datasets/{source['repo']}/tree/main/{source['path']}?limit=100"
+    root = source["path"].strip("/")
+    revision = quote(source.get("revision", "main"), safe="")
+    tree = f"{_HUB}/api/datasets/{source['repo']}/tree/{revision}"
+    suffixes = _FORMATS[source.get("format", "auto")]
+    pattern = source.get("glob", "*")
     rng = random.Random(seed)
-    while url:
-        body, link = _get(url)
-        shards = [item for item in json.loads(body) if item["path"].endswith(".parquet")]
-        rng.shuffle(shards)
-        yield from shards
-        next_page = re.search(r'<([^>]+)>;\s*rel="next"', link)
-        url = next_page[1] if next_page else ""
+
+    def matches(path: str) -> bool:
+        relative = path.removeprefix(root + "/")
+        return path.endswith(suffixes) and any(
+            fnmatchcase(name, pattern) for name in (relative, Path(path).name, path)
+        )
+
+    if root.endswith(_FORMATS["auto"]):
+        if matches(root):
+            yield {"path": root}
+        return
+    pending = [root]
+    while pending:
+        directory = pending.pop()
+        url = f"{tree}/{quote(directory)}?limit=100" if directory else f"{tree}?limit=100"
+        while url:
+            body, link = _get(url)
+            shards = []
+            for item in json.loads(body):
+                if item.get("type") == "directory":
+                    pending.append(item["path"])
+                elif matches(item["path"]):
+                    shards.append(item)
+            rng.shuffle(shards)
+            yield from shards
+            next_page = re.search(r'<([^>]+)>;\s*rel="next"', link)
+            url = next_page[1] if next_page else ""
 
 
 def _json_lines(url: str) -> Iterator[dict]:
@@ -93,9 +126,17 @@ def _json_lines(url: str) -> Iterator[dict]:
     offset, pending = 0, b""
     while True:
         block, total = _get(url, offset, 1024**2)
+        if not block and offset < int(total):
+            raise OSError("JSONL 响应不完整")
         offset += len(block)
         if decoder:
-            block = decoder.decompress(block)
+            parts = []
+            while block:
+                if decoder.eof:
+                    decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)
+                parts.append(decoder.decompress(block))
+                block = decoder.unused_data
+            block = b"".join(parts)
         lines = (pending + block).split(b"\n")
         pending = lines.pop()
         if offset == int(total) and pending:
@@ -104,41 +145,128 @@ def _json_lines(url: str) -> Iterator[dict]:
             if line.strip():
                 yield json.loads(line)
         if offset >= int(total):
+            if decoder and not decoder.eof:
+                raise OSError("gzip 数据不完整")
             break
 
 
-def _texts(info: dict, seed: int) -> Iterator[str]:
-    base = f"{_HUB}/datasets/{info['repo']}/resolve/main"
-    if info["path"].endswith((".json", ".json.gz")):
-        for row in _json_lines(f"{base}/{info['path']}"):
-            if "sections" in row:
-                info["field"] = "summary + sections[].content"
-                yield "\n".join([row["summary"], *(s["content"] for s in row["sections"])])
-            else:
-                info["field"] = "content"
-                yield row["content"]
-        return
+def _nonempty(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
 
+
+def _qa_text(row: dict) -> str | None:
+    turns = []
+    if "messages" in row or "conversations" in row:
+        messages = row.get("messages", row.get("conversations"))
+        if not isinstance(messages, list):
+            return None
+        for position, message in enumerate(messages):
+            if not isinstance(message, dict):
+                return None
+            role = message.get("role", message.get("from"))
+            content = message.get("content", message.get("value"))
+            if not _nonempty(content):
+                return None
+            if position == 0 and role == "system":
+                if contains_special_token(content):
+                    return None
+                continue
+            expected = ("assistant", "gpt") if len(turns) % 2 else ("user", "human")
+            if role not in expected:
+                return None
+            turns.append(content.strip())
+    else:
+        if "instruction" in row:
+            question, answer = row["instruction"], row.get("output")
+            context = row.get("input", "")
+            if not isinstance(context, str):
+                return None
+        else:
+            question, answer, context = row.get("question"), row.get("answer"), ""
+        if not _nonempty(question) or not _nonempty(answer):
+            return None
+        turns = [question.strip() + ("\n" + context.strip() if context.strip() else ""), answer.strip()]
+    if not turns or len(turns) % 2:
+        return None
+    return "\n\n".join(f"问题：{question}\n\n解答：{answer}" for question, answer in zip(
+        turns[::2], turns[1::2], strict=True
+    ))
+
+
+def format_qa_record(row: dict) -> str | None:
+    """只接受完整问答轮次，绝不将嵌套对象序列化成正文。"""
+    text = _qa_text(row) if isinstance(row, dict) else None
+    return text if text and not contains_special_token(text) else None
+
+
+def _fields(info: dict, names) -> list[str]:
+    extractor = info.get("extractor", "auto")
+    if extractor == "qa":
+        return [key for key in _QA_FIELDS if key in names]
+    if extractor == "problem_solution":
+        return ["problem", "solution"]
+    if "text_field" in info:
+        return [info["text_field"]]
+    if extractor == "auto" and "sections" in names and "summary" in names:
+        return ["summary", "sections"]
+    if extractor == "auto" and info["path"].endswith((".json", ".json.gz")) and "content" in names:
+        return ["content"]
+    for key in ("text", "content", "code"):
+        if key in names:
+            return [key]
+    if extractor == "auto" and {"problem", "solution"} <= set(names):
+        return ["problem", "solution"]
+    return []
+
+
+def _extract(info: dict, row: dict, fields: list[str]) -> str | None:
+    if info.get("extractor") == "qa":
+        text = _qa_text(row)
+        reason = "invalid_qa" if not text else "special_token" if contains_special_token(text) else None
+        if reason:
+            rejected = info.setdefault("rejected", {})
+            rejected[reason] = rejected.get(reason, 0) + 1
+            return None
+        return text
+    if fields == ["summary", "sections"]:
+        return "\n".join([row["summary"], *(section["content"] for section in row["sections"])])
+    if not fields or any(key not in row for key in fields):
+        raise ValueError(f"找不到正文字段 {fields}，实际字段 {list(row)}")
+    if info.get("extractor") == "problem_solution" and not all(_nonempty(row[key]) for key in fields):
+        return None
+    return "\n".join(row[key] or "" for key in fields)
+
+
+def _parquet_rows(url: str, size: int | None, info: dict) -> Iterator[dict]:
     import pyarrow.parquet as pq
 
+    if size is None:
+        size = int(_get(url, 0, 1)[1])
+    with _RangeFile(url, size) as stream:
+        reader = pq.ParquetFile(stream, buffer_size=PARQUET_BUFFER_SIZE, pre_buffer=False)
+        names = reader.schema_arrow.names
+        fields = _fields(info, names)
+        if not fields or not set(fields) <= set(names):
+            raise ValueError(f"找不到正文字段 {names}")
+        for batch in reader.iter_batches(batch_size=PARQUET_BATCH_SIZE, columns=fields, use_threads=False):
+            yield from batch.to_pylist()
+
+
+def _texts(info: dict, seed: int) -> Iterator[str]:
+    revision = quote(info.get("revision", "main"), safe="")
+    base = f"{_HUB}/datasets/{info['repo']}/resolve/{revision}"
     for shard in _shards(info, seed):
         info.setdefault("shards", []).append(shard["path"])
-        with _RangeFile(f"{base}/{shard['path']}", shard["size"]) as stream:
-            reader = pq.ParquetFile(stream, buffer_size=PARQUET_BUFFER_SIZE, pre_buffer=False)
-            names = reader.schema_arrow.names
-            fields = [key for key in ("text", "content", "code") if key in names]
-            if not fields and {"problem", "solution"} <= set(names):
-                fields = ["problem", "solution"]
-            else:
-                fields = fields[:1]
-            if not fields:
-                raise ValueError(f"找不到正文字段 {names}")
-            info["field"] = " + ".join(fields)
-            for batch in reader.iter_batches(
-                batch_size=PARQUET_BATCH_SIZE, columns=fields, use_threads=False
-            ):
-                for row in batch.to_pylist():
-                    yield "\n".join(row[key] or "" for key in fields)
+        url = f"{base}/{quote(shard['path'])}"
+        rows = _json_lines(url) if url.endswith(_JSON) else _parquet_rows(url, shard.get("size"), info)
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            fields = _fields(info, row)
+            info["field"] = "summary + sections[].content" if fields == ["summary", "sections"] else " + ".join(fields)
+            text = _extract(info, row, fields)
+            if text is not None:
+                yield text
 
 
 def _probe(source: dict, seed: int) -> tuple[dict, Iterator[str] | None]:

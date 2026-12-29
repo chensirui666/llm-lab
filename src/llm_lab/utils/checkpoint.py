@@ -73,6 +73,10 @@ def save_checkpoint(
     tokens_seen: int = 0,
     extra: dict[str, Any] | None = None,
     keep_last: int = 3,
+    model_config: dict[str, Any] | ModelConfig | None = None,
+    identity: dict[str, Any] | None = None,
+    *,
+    filename: str | None = None,
 ) -> Path:
     """原子化保存断点，并自动清理过期旧断点防止撑爆 Google Drive。"""
     ckpt_dir = Path(checkpoint_dir)
@@ -83,6 +87,12 @@ def save_checkpoint(
         "model": unwrap_model(model).state_dict(),
         "extra": extra or {},
     }
+    if model_config is not None:
+        payload["model_config"] = (
+            model_config if isinstance(model_config, dict) else model_config.to_dict()
+        )
+    if identity is not None:
+        payload["identity"] = identity
     if optimizer is not None:
         payload["optimizer"] = optimizer.state_dict()
     if scheduler is not None and hasattr(scheduler, "state_dict"):
@@ -90,6 +100,11 @@ def save_checkpoint(
     if scaler is not None:
         payload["scaler"] = scaler.state_dict()
 
+    # 独立命名的里程碑不参与滚动断点的保留策略。
+    if filename is not None:
+        if not filename or Path(filename).name != filename or filename.startswith("step_"):
+            raise ValueError("独立断点文件名非法")
+        return _atomic_save(payload, ckpt_dir / filename)
     target = _atomic_save(payload, ckpt_dir / f"step_{step:07d}.pt")
 
     # 清理超出 keep_last 数量的旧断点
@@ -117,9 +132,12 @@ def load_checkpoint(
     scheduler: Any = None,
     scaler: torch.amp.GradScaler | None = None,
     map_location: str | torch.device = "cpu",
+    require_optimizer: bool = False,
 ) -> dict[str, Any]:
     """恢复模型与训练器状态，返回包含 step / tokens_seen / extra 的元数据。"""
     payload = torch.load(Path(checkpoint_path), map_location=map_location, weights_only=False)
+    if require_optimizer and payload.get("optimizer") is None:
+        raise ValueError("断点缺少 optimizer 状态，无法继承优化器动量")
     model = unwrap_model(model)
     state = payload["model"]
     # 旧断点可能由多层包装直接保存，同时去掉 state_dict 元数据中的前缀。
@@ -128,13 +146,20 @@ def load_checkpoint(
         if prefix not in ("_orig_mod.", "module.") or not all(k.startswith(prefix) for k in state):
             break
         consume_prefix_in_state_dict_if_present(state, prefix)
+    if (
+        getattr(getattr(model, "config", None), "tie_word_embeddings", False)
+        and "embed_tokens.weight" in state
+        and "lm_head.weight" in state
+        and not torch.equal(state["embed_tokens.weight"], state["lm_head.weight"])
+    ):
+        raise ValueError("断点共享词表权重不一致")
     model.load_state_dict(state)
     if getattr(getattr(model, "config", None), "tie_word_embeddings", False):
         embedding = getattr(model, "embed_tokens", None)
         head = getattr(model, "lm_head", None)
         if hasattr(embedding, "weight") and hasattr(head, "weight"):
             head.weight = embedding.weight
-    if optimizer is not None and "optimizer" in payload:
+    if optimizer is not None and payload.get("optimizer") is not None:
         optimizer.load_state_dict(payload["optimizer"])
     if scheduler is not None and "scheduler" in payload and hasattr(scheduler, "load_state_dict"):
         scheduler.load_state_dict(payload["scheduler"])
@@ -145,4 +170,6 @@ def load_checkpoint(
         "step": int(payload.get("step", 0)),
         "tokens_seen": int(payload.get("tokens_seen", 0)),
         "extra": payload.get("extra", {}),
+        "model_config": payload.get("model_config"),
+        "identity": payload.get("identity"),
     }

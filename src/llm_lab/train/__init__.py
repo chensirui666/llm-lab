@@ -13,7 +13,16 @@ if TYPE_CHECKING:
         select_eval_indices,
     )
     from .pretrain import build_adamw_optimizer, resolve_resume_checkpoint, run_pretrain
-    from .schedule import DeterministicWindowSampler, LossSpikeTracker, compute_cosine_lr
+    from .schedule import (
+        BatchSizeSchedule,
+        DeterministicSampleCursor,
+        DeterministicWindowSampler,
+        LossSpikeTracker,
+        compute_cosine_lr,
+        compute_swa_save_steps,
+        compute_wsd_lr,
+        resolve_wsd_decay_steps,
+    )
     from .sft import (
         DEFAULT_SFT_PROBES,
         evaluate_sft_loss,
@@ -23,11 +32,14 @@ if TYPE_CHECKING:
     )
     from .sft_config import SFTConfig
     from .sft_data import DeterministicSFTSampler, SFTDatasetCache, collate_dynamic_pad
+    from .swa import merge_model_weights
 
 __all__ = [
     "DEFAULT_PRETRAIN_PROMPTS",
     "DEFAULT_SFT_PROBES",
+    "BatchSizeSchedule",
     "DeterministicSFTSampler",
+    "DeterministicSampleCursor",
     "DeterministicWindowSampler",
     "LossSpikeTracker",
     "PretrainConfig",
@@ -37,12 +49,16 @@ __all__ = [
     "collate_dynamic_pad",
     "compute_bpb",
     "compute_cosine_lr",
+    "compute_swa_save_steps",
+    "compute_wsd_lr",
     "evaluate_sft_loss",
     "evaluate_val_loss",
     "generate_samples",
     "get_bytes_per_token",
     "load_init_weights",
+    "merge_model_weights",
     "resolve_resume_checkpoint",
+    "resolve_wsd_decay_steps",
     "run_pretrain",
     "run_sft",
     "run_sft_eval_only",
@@ -73,7 +89,20 @@ def __getattr__(name: str) -> Any:
         from .config import PretrainConfig
 
         return PretrainConfig
-    if name in {"DeterministicWindowSampler", "LossSpikeTracker", "compute_cosine_lr"}:
+    if name == "merge_model_weights":
+        from .swa import merge_model_weights
+
+        return merge_model_weights
+    if name in {
+        "BatchSizeSchedule",
+        "DeterministicSampleCursor",
+        "DeterministicWindowSampler",
+        "LossSpikeTracker",
+        "compute_cosine_lr",
+        "compute_swa_save_steps",
+        "compute_wsd_lr",
+        "resolve_wsd_decay_steps",
+    }:
         from . import schedule
 
         return getattr(schedule, name)

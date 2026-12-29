@@ -1,0 +1,53 @@
+model_config: configs/model/base_64m.yaml
+train_bin: data/tokens_v2/stage2/train.bin
+val_bin: data/tokens/val.bin
+val_meta: data/tokens/val.meta.json
+tokenizer: outputs/tokenizer/tokenizer.json
+output_dir: outputs/v2_m9_stage2
+run_name: v2_m9_stage2
+diag_val_bin: data/tokens_v2/stage2/val_diag.bin
+diag_val_meta: data/tokens_v2/stage2/val_diag.meta.json
+init_from: outputs/v2_m9_stage1/checkpoints/step_0012444.pt
+init_optimizer: true
+
+seq_len: 1024
+micro_batch_size: 32
+grad_accum_steps: 4
+grad_accum_schedule: null
+batch_warmup_steps: 0
+epochs: 1
+max_steps: 4580
+seed: 42
+num_workers: 2
+device: auto
+dtype: auto
+compile: true
+fused_adamw: true
+
+lr_schedule: wsd
+lr: 8.0e-4
+min_lr: 1.0e-5
+warmup_steps: 0
+wsd_decay_steps: 0
+wsd_decay_style: 1-sqrt
+weight_decay: 0.1
+betas: [0.9, 0.95]
+eps: 1.0e-8
+grad_clip: 1.0
+document_masking: true
+mask_cross_doc_targets: true
+doc_mask_backend: auto
+z_loss_weight: 1.0e-4
+
+log_interval: 50
+eval_interval: 500
+eval_batches: 0
+reference_eval_seq_len: 256
+save_interval: 1000
+keep_last_checkpoints: 3
+save_weights_dtype: bf16
+sample_interval: 500
+sample_tokens: 120
+export_hf: false
+use_swanlab: true
+use_wandb: false

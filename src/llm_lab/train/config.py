@@ -10,6 +10,8 @@ from typing import Any
 
 import yaml
 
+from .schedule import BatchSizeSchedule, resolve_wsd_decay_steps
+
 
 @dataclass
 class PretrainConfig:
@@ -65,6 +67,24 @@ class PretrainConfig:
     wandb_project: str = "llm-lab"
     log_interval: int = 50
 
+    lr_schedule: str = "cosine"
+    wsd_decay_steps: int | str = 0
+    wsd_decay_style: str = "1-sqrt"
+    document_masking: bool = False
+    mask_cross_doc_targets: bool = True
+    doc_mask_backend: str = "auto"
+    z_loss_weight: float = 0.0
+    batch_warmup_steps: int = 0
+    grad_accum_schedule: list[int] | None = None
+    init_from: str | Path | None = None
+    init_optimizer: bool = True
+    milestone_tokens: int = 0
+    swa_save_count: int = 0
+    swa_start_fraction: float = 0.7
+    swa_save_dtype: str = "fp32"
+    diag_val_bin: str | Path | None = None
+    diag_val_meta: str | Path | None = None
+
     def __post_init__(self) -> None:
         self.validate()
         self.betas = (float(self.betas[0]), float(self.betas[1]))
@@ -76,6 +96,16 @@ class PretrainConfig:
     @property
     def tokens_per_step(self) -> int:
         return self.global_batch_size * self.seq_len
+
+    def build_batch_schedule(self) -> BatchSizeSchedule:
+        """峰值属性保留原语义，预热期的实际批量由调度表查询。"""
+        return BatchSizeSchedule(
+            self.micro_batch_size,
+            self.grad_accum_steps,
+            self.seq_len,
+            self.batch_warmup_steps,
+            self.grad_accum_schedule,
+        )
 
     def validate(self, model_max_seq_len: int | None = None) -> None:
         for key in (
@@ -102,12 +132,28 @@ class PretrainConfig:
             "eval_batches",
             "seed",
             "max_consecutive_scaler_skips",
+            "milestone_tokens",
+            "swa_save_count",
         ):
             value = getattr(self, key)
             if type(value) is not int or value < 0:
                 raise ValueError(f"{key} 必须是非负整数")
         if self.seed >= 2**32:
             raise ValueError("seed 必须小于 2**32")
+        self.build_batch_schedule()
+        if self.wsd_decay_steps != "all" and (
+            type(self.wsd_decay_steps) is not int or self.wsd_decay_steps < 0
+        ):
+            raise ValueError("wsd_decay_steps 必须是非负整数或 all")
+        if self.lr_schedule == "wsd" and self.max_steps:
+            resolve_wsd_decay_steps(self.wsd_decay_steps, self.max_steps, self.warmup_steps)
+        if (
+            type(self.swa_start_fraction) not in (int, float)
+            or not 0 < self.swa_start_fraction <= 1
+        ):
+            raise ValueError("swa_start_fraction 必须在 (0, 1] 内")
+        if (self.diag_val_bin is None) != (self.diag_val_meta is None):
+            raise ValueError("diag_val_bin 与 diag_val_meta 必须成对配置")
         if model_max_seq_len is not None:
             if type(model_max_seq_len) is not int or model_max_seq_len < 1:
                 raise ValueError("model_max_seq_len 必须是正整数")
@@ -119,7 +165,7 @@ class PretrainConfig:
             value = getattr(self, key)
             if type(value) not in (int, float) or not isfinite(value) or value <= 0:
                 raise ValueError(f"{key} 必须是有限正数")
-        for key in ("weight_decay", "min_lr"):
+        for key in ("weight_decay", "min_lr", "z_loss_weight"):
             value = getattr(self, key)
             if type(value) not in (int, float) or not isfinite(value) or value < 0:
                 raise ValueError(f"{key} 必须是有限非负数")
@@ -132,13 +178,26 @@ class PretrainConfig:
         ):
             raise ValueError("betas 必须包含两个 [0, 1) 内的数")
 
-        for key in ("compile", "fused_adamw", "export_hf", "use_swanlab", "use_wandb"):
+        for key in (
+            "compile",
+            "fused_adamw",
+            "export_hf",
+            "use_swanlab",
+            "use_wandb",
+            "document_masking",
+            "mask_cross_doc_targets",
+            "init_optimizer",
+        ):
             if type(getattr(self, key)) is not bool:
                 raise ValueError(f"{key} 必须是布尔值")
         for key, choices in (
             ("device", ("auto", "cuda", "mps", "cpu")),
             ("dtype", ("auto", "fp32", "fp16", "bf16")),
             ("save_weights_dtype", ("bf16", "fp32")),
+            ("lr_schedule", ("cosine", "wsd")),
+            ("wsd_decay_style", ("1-sqrt", "linear", "cosine")),
+            ("doc_mask_backend", ("auto", "flex", "sdpa_4d", "manual")),
+            ("swa_save_dtype", ("fp32", "bf16")),
             ("swanlab_mode", (None, "cloud", "online", "local", "offline", "disabled")),
         ):
             if getattr(self, key) not in choices:
@@ -155,9 +214,14 @@ class PretrainConfig:
             "tokenizer",
             "output_dir",
             "resume",
+            "init_from",
+            "diag_val_bin",
+            "diag_val_meta",
         ):
             value = getattr(self, key)
             if key == "resume" and value in (None, ""):
+                continue
+            if key in ("init_from", "diag_val_bin", "diag_val_meta") and value is None:
                 continue
             if not isinstance(value, (str, Path)) or not str(value).strip():
                 raise ValueError(f"{key} 必须是非空路径")

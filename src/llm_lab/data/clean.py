@@ -9,7 +9,9 @@ import zlib
 
 from opencc import OpenCC
 
-MIN_CHARS = {"zh": 100, "en": 200, "math": 120, "code": 80}
+from llm_lab.tokenizer.special_tokens import SPECIAL_TOKENS
+
+MIN_CHARS = {"zh": 100, "en": 200, "math": 120, "code": 80, "qa": 40}
 _T2S = OpenCC("t2s")
 _CONTROL = re.compile(
     r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u061c\u200b-\u200f"
@@ -60,20 +62,38 @@ def _prose(text: str, kind: str, source: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
 
-def clean_document(text: str, kind: str, source: str = "") -> tuple[str | None, str]:
+def contains_special_token(text: str) -> bool:
+    return any(token in text for token in SPECIAL_TOKENS)
+
+
+def clean_document(
+    text: str, kind: str, source: str = "", *, min_chars: int | None = None,
+    reject_special_tokens: bool = False,
+) -> tuple[str | None, str]:
     """单篇清洗不持有语料状态。代码和数学连首尾空白也保留。"""
     if kind not in MIN_CHARS:
         raise ValueError(f"未知语料类型 {kind!r}")
+    if min_chars is not None and (type(min_chars) is not int or min_chars <= 0):
+        raise ValueError("min_chars 必须为正整数")
+    minimum = min_chars or MIN_CHARS[kind]
+    if reject_special_tokens and contains_special_token(text):
+        return None, "special_token"
+    if kind == "qa":
+        kind = "zh"
     if kind in {"zh", "en"}:
         text = html.unescape(text)
     text = _CONTROL.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
+    if reject_special_tokens and contains_special_token(text):
+        return None, "special_token"
     if kind in {"zh", "en"}:
         text = _prose(text, kind, source)
+        if reject_special_tokens and contains_special_token(text):
+            return None, "special_token"
     if not text.strip():
         return None, "empty"
     if kind == "zh" and _SPAM.search(text):
         return None, "spam"
-    if len(text) < MIN_CHARS[kind]:
+    if len(text) < minimum:
         return None, "too_short"
     lines = [line for line in text.split("\n") if line.strip()]
     if kind == "code" and any(len(line) > 1000 for line in text.split("\n")):
@@ -86,6 +106,8 @@ def clean_document(text: str, kind: str, source: str = "") -> tuple[str | None, 
     # 保持原文过滤口径，按转换后的简体正文去重和切分。
     if kind == "zh":
         text = _T2S.convert(text)
+        if reject_special_tokens and contains_special_token(text):
+            return None, "special_token"
     return text, "ok"
 
 

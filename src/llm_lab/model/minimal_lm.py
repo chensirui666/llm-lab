@@ -17,6 +17,10 @@ from .config import ModelConfig
 class LMOutput:
     logits: torch.Tensor
     loss: torch.Tensor | None = None
+    ce_loss: torch.Tensor | None = None
+    z_loss_raw: torch.Tensor | None = None
+    valid_tokens: int | None = None
+    max_logit: float | None = None
 
 
 def init_lm_weights(module: nn.Module, std: float = 0.02) -> None:
