@@ -1,0 +1,75 @@
+{
+  "version": "v1",
+  "metadata": {
+    "seed": 42,
+    "sources": {
+      "ceval": {
+        "repo": "ceval/ceval-exam",
+        "config": "",
+        "split": "val",
+        "origin": "HF Parquet"
+      },
+      "cmmlu": {
+        "repo": "haonan-li/cmmlu",
+        "config": "",
+        "split": "test",
+        "origin": "https://www.modelscope.cn/api/v1/datasets/modelscope/cmmlu/repo?Revision=master&FilePath=cmmlu_v1_0_1.zip"
+      },
+      "c3": {
+        "repo": "clue/clue",
+        "config": "c3",
+        "split": "validation",
+        "origin": "HF Parquet"
+      },
+      "arc_easy": {
+        "repo": "allenai/ai2_arc",
+        "config": "ARC-Easy",
+        "split": "test",
+        "origin": "HF Parquet"
+      },
+      "hellaswag": {
+        "repo": "Rowan/hellaswag",
+        "config": "",
+        "split": "validation",
+        "origin": "HF Parquet"
+      },
+      "cmath": {
+        "repo": "weitianwen/cmath",
+        "config": "",
+        "split": "validation",
+        "origin": "HF Parquet"
+      }
+    },
+    "tokenizer_sha256": "2d33f6f7a0f750582e467e49f1034d97b9efcab8ae8b8072b57465e50baeb7fe",
+    "exclude_sha256": "f24dab730fbb64ae843d4b47015e75592b076f3fd0cae24ee50e559b9b542d17",
+    "excluded_count": 15
+  },
+  "files": {
+    "choices_v1.jsonl": {
+      "sha256": "b95b2af36a1c0ae97ce99b4de5cc5d316336ed1b76f0195b6ff15b75ac2920fd",
+      "count": 1000,
+      "suites": {
+        "ceval": 300,
+        "cmmlu": 300,
+        "c3": 200,
+        "arc_easy": 100,
+        "hellaswag": 100
+      }
+    },
+    "format_v1.jsonl": {
+      "sha256": "07b1a98cddc532753a7228b1fc4c55b001c19c9f8a835b826034384b3bc7a430",
+      "count": 80,
+      "suites": {
+        "format_v1": 80
+      }
+    },
+    "math_v1.jsonl": {
+      "sha256": "1b6d82f4b41f99af36291b01751e4219cc59c19b69efbd097b90a538ec0bc537",
+      "count": 80,
+      "suites": {
+        "arithmetic_v1": 40,
+        "cmath": 40
+      }
+    }
+  }
+}

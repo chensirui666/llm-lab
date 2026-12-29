@@ -17,7 +17,8 @@ build/
 
 # Large artifacts (stored locally or on Google Drive in Colab, never committed to Git)
 outputs/
-/data/
+/data/*
+!/data/eval/
 checkpoints/
 wandb/
 swanlog/
@@ -35,3 +36,5 @@ references/*
 # Keep tracked templates / docs exceptions
 !docs/**/*.md
 !configs/**/*.yaml
+!/data/eval/**
+!/data/eval/*.jsonl

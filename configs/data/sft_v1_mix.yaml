@@ -1,0 +1,47 @@
+target_total_samples: 90000
+val_ratio: 0.02
+max_seq_len: 1024
+min_assistant_tokens: 2
+system_prompt_ratio: 0.25
+assistant_name: "llm-lab assistant"
+seed: 42
+shuffle_buffer_size: 2000
+self_identity_count: 250
+
+# 先预留自我认知样本，其余按以下比例分配，余数优先补给小数部分最大的桶。
+categories:
+  zh_chat_multi:
+    ratio: 0.45
+    lang: zh
+    sources:
+      - repo: opencsg/smoltalk-chinese
+        path: ""
+        files:
+          - everyday.parquet
+          - advice-seeking.parquet
+          - brainstorming.parquet
+          - creative-writing.parquet
+          - editing.parquet
+          - information-seeking.parquet
+          - format-constrain.parquet
+          - document-qa.parquet
+      - {repo: BAAI/Infinity-Instruct, path: "0625"}
+  zh_qa_instruct:
+    ratio: 0.35
+    lang: zh
+    sources:
+      - {repo: m-a-p/COIG-CQIA, path: "COIG-CQIA-full.jsonl"}
+      - {repo: Mxode/Chinese-Instruct, path: "Chinese-QA-AFAF/Chinese-QA-AFAF.jsonl"}
+      - {repo: Karasumikura/Ying-K1-SFT-Chinese-NonThink-102K, path: "data/train.jsonl"}
+  zh_code_math_lite:
+    ratio: 0.12
+    lang: zh
+    sources:
+      - {repo: opencsg/smoltalk-chinese, path: "coding.parquet"}
+      - {repo: OpenCoder-LLM/opc-sft-stage2, path: "educational_instruct"}
+      - {repo: BAAI/Infinity-Instruct, path: "0625"}
+  en_chat_lite:
+    ratio: 0.08
+    lang: en
+    sources:
+      - {repo: HuggingFaceTB/smol-smoltalk, path: "data", include_prefix: "data/train-"}

@@ -1,0 +1,43 @@
+# 本地备数：python scripts/prepare_sft_data.py --local-only-smoke --out-dir data/sft_smoke
+model_config: configs/model/tiny_15m.yaml
+init_from: null
+train_jsonl: data/sft_smoke/sft_train.jsonl
+val_jsonl: data/sft_smoke/sft_val.jsonl
+pretrain_val_bin: data/tokens/val.bin
+pretrain_val_meta: data/tokens/val.meta.json
+tokenizer: outputs/tokenizer/tokenizer.json
+output_dir: outputs/m7_smoke_15m
+run_name: m7_smoke_15m
+
+seq_len: 256
+pad_multiple: 32
+micro_batch_size: 4
+grad_accum_steps: 2
+max_steps: 30
+seed: 42
+device: auto
+dtype: auto
+compile: false
+fused_adamw: false
+
+lr: 3.0e-4
+min_lr: 3.0e-5
+warmup_steps: 3
+weight_decay: 0.01
+betas: [0.9, 0.95]
+eps: 1.0e-8
+grad_clip: 1.0
+
+log_interval: 5
+eval_interval: 15
+eval_batch_size: 4
+reference_eval_seq_len: 256
+save_interval: 15
+keep_last_checkpoints: 2
+save_weights_dtype: fp32
+sample_interval: 15
+sample_tokens: 40
+export_hf: true
+hf_model_name: llm-lab-15m-sft-smoke
+use_swanlab: false
+use_wandb: false

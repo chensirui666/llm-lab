@@ -7,7 +7,7 @@
 | `M2-minimal` | 9.44M (768 维裸骨架) | 无注意力/FFN 权重共享最小基线（500 步 / 2.05M tok） | 6.5296 | 6.8269 | **3.0433** | - | - | - | [SwanLab](https://swanlab.cn/@sirui_chen/llm-lab/runs/40rqgkyf) |
 | `M4-classic` | 15.56M (本地) | 经典 GPT-2（Pre-LN + 绝对位置 + MHA + 4D GELU，1000 步 / 4.10M tok） | 5.0053 | 5.7315 | **2.5550** | - | - | - | [SwanLab](https://swanlab.cn/@sirui_chen/llm-lab/runs/ipqsuh7q) |
 | `M5-modern` | 14.16M (本地) | 现代 9 项稠密架构（对比 M4，同配方 1000 步） | - | - | - | - | - | - | 待运行 |
-| `V1-M6-base` | 61.36M | 首轮基础预训练底座 | - | - | - | - | - | - | 待运行 |
+| `V1-M6-base` | 61.36M | 首轮基础预训练底座（L4 BF16 · 1.223B tok / 9,330 步 · 0 Spike） | 2.3483 | 2.7785 (256) / 2.5880 (1024) | **1.2386** (256) / **1.1537** (1024) | - | - | - | [SwanLab](https://swanlab.cn/@sirui_chen/llm-lab/runs/c9u7uaps) |
 | `V1-M7-sft` | 61.36M | 首轮中文 SFT 对话微调 | - | - | - | - | - | - | 待运行 |
 | `V2-M9-anneal` | 61.36M | 高质量配比 + WSD 退火冲刺 | - | - | - | - | - | - | 待运行 |
 | `V2-M10-think` | 61.36M | 混合思考 + 工具格式冷启动 SFT | - | - | - | - | - | - | 待运行 |

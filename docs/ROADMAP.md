@@ -42,9 +42,9 @@
     9. 接入 PyTorch **SDPA / FlashAttention** 融合算子 + 写 Hugging Face 权重导出校验
   - **验收**：① 与标准 HF 实现前向数值误差 `< 1e-5`；② 同一小语料对比实验，M5 现代版比 M4 经典版收敛更快、Loss 更低。
 
-- [ ] **M6：基础预训练（产出 V1 底座模型）**
-  - **怎么做**：写完整预训练循环（混合精度、梯度裁剪、学习率预热与衰减、自动断点续训、JSONL + WandB 日志），本地冒烟通过后上 Colab 跑完 V1 预训练。
-  - **验收**：全程无 Loss Spike；给中文开头能流畅续写通顺段落。
+- [x] **M6：基础预训练（产出 V1 底座模型）**
+  - **怎么做**：沉淀可复用单卡预训练引擎（`src/llm_lab/train/` + `scripts/run_pretrain.py`，含梯度累积、BF16/FP16+GradScaler、Warmup+Cosine、按 `step` O(1) 确定性续训、Loss Spike 守护与 HF 自动导出）→ Colab CPU 拉取清洗并防泄露打包 1.223B Token V1 语料 → Colab L4 跑完 `base_64m`（61.36M）1 Epoch（9,330 步），配套本地流式试玩脚本 `scripts/play_base.py`，见 [M6 学习笔记](./M6-pretrain/README.md)。
+  - **验收**：全程 `NaN=0`、`spike_count=0`；冻结 `val.bin`（723,605 目标）同窗 `seq_len=256` 全量 `Val BPB = 1.2386`（`seq_len=1024` 为 `1.1537`）；HF `Qwen3ForCausalLM` 导出误差 `0.000e+00`；本地 Apple M5 可 22～34 tok/s 流式续写通顺中文段落。
 
 - [ ] **M7：SFT 对话微调（产出 V1 对话模型）**
   - **怎么做**：定义标准对话模板、手写 **Assistant Loss Masking**（只对助手回答算 Loss）、准备干净中文对话数据在 Colab 跑完微调 + 写终端聊天脚本。

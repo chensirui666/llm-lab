@@ -1,0 +1,46 @@
+# Colab A100，训练集留在本地盘，断点和权重写入 Drive。
+model_config: configs/model/base_64m.yaml
+init_from: /content/drive/MyDrive/llm-lab/runs/v1_m6_base/best_model.pt
+train_jsonl: /content/data/sft_v1/sft_train.jsonl
+val_jsonl: /content/data/sft_v1/sft_val.jsonl
+cache_dir: /content/data/sft_v1/cache
+pretrain_val_bin: data/tokens/val.bin
+pretrain_val_meta: data/tokens/val.meta.json
+tokenizer: outputs/tokenizer/tokenizer.json
+output_dir: /content/drive/MyDrive/llm-lab/runs/v1_m7_sft
+run_name: v1_m7_sft
+
+seq_len: 1024
+pad_multiple: 64
+micro_batch_size: 16
+grad_accum_steps: 4
+epochs: 2
+max_steps: 0
+seed: 42
+device: auto
+dtype: auto
+compile: false
+fused_adamw: true
+
+lr: 5.0e-5
+min_lr: 5.0e-6
+warmup_steps: 0
+warmup_ratio: 0.05
+weight_decay: 0.01
+betas: [0.9, 0.95]
+eps: 1.0e-8
+grad_clip: 1.0
+
+log_interval: 20
+eval_interval: 200
+eval_batch_size: 16
+reference_eval_seq_len: 256
+save_interval: 500
+keep_last_checkpoints: 2
+save_weights_dtype: bf16
+sample_interval: 200
+sample_tokens: 128
+export_hf: true
+hf_model_name: llm-lab-64m-sft
+use_swanlab: true
+use_wandb: false
