@@ -10,6 +10,7 @@ import re
 import sys
 import time
 from collections import Counter
+from concurrent.futures import ProcessPoolExecutor
 from graphlib import TopologicalSorter
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -27,6 +28,8 @@ from llm_lab.eval.manifest import atomic_writer, iter_jsonl, sha256_file
 from scripts.prepare_v1_data import MB, _load_exclusions
 
 RECORD_BYTES = 16
+WORKER_BATCH_SIZE = 128
+_WORKER_INDEX: EvalContaminationIndex | None = None
 M6_CLEAN = Path("/content/drive/MyDrive/llm-lab/data/v1_1b/clean")
 
 
@@ -206,7 +209,7 @@ def eval_coverage(index: EvalContaminationIndex | None) -> dict:
     grams = {item for ids in index._grams.values() for item in ids} if index else set()
     short = {item for ids in index._short.values() for item in ids} if index else set()
     indexed = grams | short
-    exempt = Counter(suites[item] for item in suites.keys() - indexed)
+    exempt = Counter(suite for item, suite in suites.items() if item not in indexed)
     return {
         "eval_filter_enabled": index is not None,
         "eval_total_items": len(suites),
@@ -228,14 +231,47 @@ def _count(bucket, size):
     bucket["bytes"] += size
 
 
-def _inputs(name, config, reuse, stats):
+def _init_worker(index):
+    global _WORKER_INDEX
+    _WORKER_INDEX = index
+
+
+def _batches(rows, train=None, target=None):
+    """按序分批。采集时预读不能越过可能达标的文档，否则会改变远程探测账本。"""
+    batch = []
+    upper_bound = 0
+    try:
+        for row in rows:
+            batch.append(row)
+            if train is not None:
+                _, is_reuse, candidate, _ = row
+                if candidate is not None:
+                    size = len(candidate["text"].encode("utf-8"))
+                    if not is_reuse or train["bytes"] + size <= target:
+                        upper_bound += size
+            if len(batch) == WORKER_BATCH_SIZE or (
+                train is not None and train["bytes"] + upper_bound >= target
+            ):
+                yield batch
+                batch = []
+                upper_bound = 0
+    except Exception:
+        # 先结算已读行，避免后续输入的解析错误遮住更早的校验错误。
+        if batch:
+            yield batch
+        raise
+    if batch:
+        yield batch
+
+
+def _input_streams(name, config, reuse, stats):
     seed, buffer = config["seed"], config["shuffle_buffer_size"]
     if reuse and reuse.is_file():
         with reuse.open(encoding="utf-8-sig") as stream:
             lines = (line for line in stream if line.strip())
-            for line in download.sample_stream(lines, seed, buffer, sys.maxsize):
-                row = json.loads(line)
-                yield row.get("source", "M6"), row["text"], row
+            sampled = download.sample_stream(lines, seed, buffer, sys.maxsize)
+            yield ((row.get("source", "M6"), row["text"], row) for row in map(json.loads, sampled))
+        # 整个复用流（含最后一批）结算完毕后才决定是否探活。
         if stats["boundary_skips"] and stats["train"]["docs"]:
             return
     probes, streams = download.probe_category_sources(
@@ -245,14 +281,15 @@ def _inputs(name, config, reuse, stats):
         }
     )
     stats["probes"] = probes[name]
-    for source, text in download.iter_category_texts(probes[name], streams[name], seed, buffer):
-        yield source, text, None
+    texts = download.iter_category_texts(probes[name], streams[name], seed, buffer)
+    yield ((source, text, None) for source, text in texts)
 
 
-def _filter(raw, source, reused, spec, excluded, previous, seen, index, stats):
+def _filter(raw, source, reused, spec, excluded, previous, seen):
+    kind = spec["kind"]
     if reused is None:
         text, reason = clean_document(
-            raw, spec["kind"], source, min_chars=spec.get("min_chars"), reject_special_tokens=True
+            raw, kind, source, min_chars=spec.get("min_chars"), reject_special_tokens=True
         )
         if text is None:
             return None, reason
@@ -283,19 +320,40 @@ def _filter(raw, source, reused, spec, excluded, previous, seen, index, stats):
         return None, "previous_stage"
     if short_fp in seen:
         return None, "duplicate"
-    if index is not None:
-        hits = index.check_text(text)
-        if hits:
-            stats["eval_contamination_hits_by_suite"].update({index.suites[item] for item in hits})
-            return None, "eval_contamination"
-    row = {"text": text, "source": source, "kind": spec["kind"], "fingerprint": full_fp}
+    row = {"text": text, "source": source, "kind": kind, "fingerprint": full_fp}
     if raw_fp != full_fp:
         row["raw_fingerprint"] = raw_fp
     return row, "ok"
 
 
-def _collect(name, config, target, paths, reuse, excluded, previous, seen, index):
-    spec = config["categories"][name]
+def _worker_hits(text):
+    return _WORKER_INDEX.check_text(text)
+
+
+def _scan(rows, train, target, seen, index, pool):
+    if pool is None or index is None:
+        for size, is_reuse, row, reason in rows:
+            hits = index.check_text(row["text"]) if index is not None and row is not None else None
+            yield size, is_reuse, row, reason, hits
+        return
+
+    for batch in _batches(rows, train, target):
+        jobs = {}
+        for _, _, row, _ in batch:
+            if row is not None and row["fingerprint"] not in jobs:
+                jobs[row["fingerprint"]] = pool.submit(_worker_hits, row["text"])
+        for size, is_reuse, row, reason in batch:
+            hits = None
+            if row is not None:
+                # 同批同文共享扫描，只有前一篇实际入库后才算重复。
+                if _short_fp(row["fingerprint"]) in seen:
+                    row, reason = None, "duplicate"
+                else:
+                    hits = jobs[row["fingerprint"]].result()
+            yield size, is_reuse, row, reason, hits
+
+
+def _collect(name, config, target, paths, reuse, excluded, previous, seen, index, pool=None):
     stats = {
         key: {"docs": 0, "bytes": 0}
         for key in (
@@ -330,16 +388,31 @@ def _collect(name, config, target, paths, reuse, excluded, previous, seen, index
             flush=True,
         )
 
+    def inputs():
+        spec = config["categories"][name]
+        for rows in _input_streams(name, config, reuse, stats):
+            prepared = (
+                (
+                    len(raw.encode("utf-8")),
+                    reused is not None,
+                    *_filter(raw, source, reused, spec, excluded, previous, seen),
+                )
+                for source, raw, reused in rows
+            )
+            yield from _scan(prepared, train, target, seen, index, pool)
+
     with atomic_writer(paths[0]) as output, atomic_writer(paths[1]) as candidates:
-        for source, raw, reused in _inputs(name, config, reuse, stats):
+        for size, is_reuse, row, reason, hits in inputs():
             now = time.monotonic()
             if train["bytes"] >= next_log or now - last >= 30:
                 progress()
                 last, next_log = now, train["bytes"] + 10 * MB
-            size = len(raw.encode("utf-8"))
             _count(stats["raw"], size)
-            _count(stats["reuse_input" if reused is not None else "remote_input"], size)
-            row, reason = _filter(raw, source, reused, spec, excluded, previous, seen, index, stats)
+            _count(stats["reuse_input" if is_reuse else "remote_input"], size)
+            if hits:
+                suites = {index.suites[item] for item in hits}
+                stats["eval_contamination_hits_by_suite"].update(sorted(suites))
+                row, reason = None, "eval_contamination"
             if row is None:
                 stats["rejected"][reason] += 1
                 _count(stats["rejected_input"], size)
@@ -348,14 +421,14 @@ def _collect(name, config, target, paths, reuse, excluded, previous, seen, index
             full_fp = row["fingerprint"]
             ratio = config["diag_val_ratio"]
             diag = ratio and assign_split(full_fp, val_ratio=ratio) == "val"
-            if not diag and reused is not None and train["bytes"] + size > target:
+            if not diag and is_reuse and train["bytes"] + size > target:
                 stats["boundary_skips"] += 1
                 continue
             seen.add(_short_fp(full_fp))
             row["category"] = name
             (candidates if diag else output).write(json.dumps(row, ensure_ascii=False) + "\n")
             _count(stats["candidates" if diag else "train"], size)
-            _count(stats["reused" if reused is not None else "supplemented"], size)
+            _count(stats["reused" if is_reuse else "supplemented"], size)
             if train["bytes"] >= target:
                 break
     extraction_rejected = Counter()
@@ -412,18 +485,33 @@ def _select_diag(path, categories, shards, stats, cap):
             raise RuntimeError("诊断集为空，请检查候选容量与配额")
 
 
-def _pack_split(args, paths, output, index):
+def _check_document(path, line, row, index):
+    text = row["text"]
+    if contains_special_token(text) or _full_fp(text) != row["fingerprint"]:
+        raise ValueError(f"{path}:{line} 控制符或正文指纹异常")
+    if index is not None:
+        hits = index.check_text(text)
+        if hits:
+            raise ValueError(f"{path}:{line} 二次污染检查失败 {hits}")
+
+
+def _worker_check(path, line, row):
+    _check_document(path, line, row, _WORKER_INDEX)
+
+
+def _pack_split(args, paths, output, index, pool=None):
     checked = 0
     for path in paths:
-        for line, row in iter_jsonl(path):
-            text = row["text"]
-            if contains_special_token(text) or _full_fp(text) != row["fingerprint"]:
-                raise ValueError(f"{path}:{line} 控制符或正文指纹异常")
-            if index is not None:
-                hits = index.check_text(text)
-                if hits:
-                    raise ValueError(f"{path}:{line} 二次污染检查失败 {hits}")
-                checked += 1
+        if pool is None or index is None:
+            for line, row in iter_jsonl(path):
+                _check_document(path, line, row, index)
+                checked += int(index is not None)
+        else:
+            for batch in _batches(iter_jsonl(path)):
+                jobs = [pool.submit(_worker_check, path, line, row) for line, row in batch]
+                for job in jobs:
+                    job.result()
+                    checked += 1
     meta = pack.pack_jsonl_files_to_bin(
         paths,
         args.tokenizer,
@@ -469,7 +557,11 @@ def parse_args(argv=None):
     parser.add_argument("--probe-only", action="store_true")
     parser.add_argument("--verify-samples", type=int, default=64)
     parser.add_argument("--batch-size", type=int, default=2048)
-    return parser.parse_args(argv)
+    parser.add_argument("--workers", type=int, default=1, help="污染检查进程数，默认单进程")
+    args = parser.parse_args(argv)
+    if args.workers < 1:
+        raise ValueError("--workers 必须至少为 1")
+    return args
 
 
 def main(argv=None) -> dict:
@@ -549,7 +641,12 @@ def main(argv=None) -> dict:
     identity = _full_fp(json.dumps(inputs, ensure_ascii=False))
     report["status"] = "collecting"
     _write_json(audit, report)
+    pool = None
     try:
+        if args.workers > 1 and index is not None:
+            pool = ProcessPoolExecutor(
+                max_workers=args.workers, initializer=_init_worker, initargs=(index,)
+            )
         for name in _collection_order(categories):
             paths = shards[name]
             receipt = paths[0].with_suffix(".done.json")
@@ -559,7 +656,16 @@ def main(argv=None) -> dict:
                 print(f"{name} 续跑校验通过，跳过采集", flush=True)
             else:
                 result = _collect(
-                    name, config, targets[name], paths, cached, excluded, previous, seen, index
+                    name,
+                    config,
+                    targets[name],
+                    paths,
+                    cached,
+                    excluded,
+                    previous,
+                    seen,
+                    index,
+                    pool,
                 )
             stats[name] = result
             hits_by_suite.update(result["eval_contamination_hits_by_suite"])
@@ -592,7 +698,7 @@ def main(argv=None) -> dict:
         with TemporaryDirectory(dir=output) as temporary:
             for split, paths in splits.items():
                 staged = Path(temporary) / f"{split}.bin"
-                meta = _pack_split(args, paths, staged, index)
+                meta = _pack_split(args, paths, staged, index, pool)
                 report["splits"][split] = meta
                 for name, item in stats.items():
                     expected = item["train" if split == "train" else "diag"]
@@ -616,6 +722,8 @@ def main(argv=None) -> dict:
         report.update(status="failed", error=str(exc))
         raise
     finally:
+        if pool is not None:
+            pool.shutdown(cancel_futures=True)
         _write_json(audit, report)
     print(f"Stage {stage} 完成，已记录 {len(seen):,} 个指纹，审计：{audit}", flush=True)
     return report

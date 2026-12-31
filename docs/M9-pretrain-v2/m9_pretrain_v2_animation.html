@@ -1,0 +1,562 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>M9 | 现代预训练配方六项升级原理</title>
+<style>
+:root {
+  color-scheme: light;
+
+  /* 字体双轨：手绘亲和体 + 等宽技术体 */
+  --hand: "Excalifont", "Virgil", "Segoe Print", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --mono: "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+
+  /* 纸面与墨水 */
+  --paper: #fdfdfc;                     /* 微暖白板主画布 */
+  --surface: #ffffff;                   /* 局部干净纸片底 */
+  --ink: #1e1e1e;                       /* 主墨水深炭灰 */
+  --muted: #59616d;                     /* 次级说明与坐标文字 */
+  --line: #adb5bd;                      /* 辅助细线 / 虚线区框 */
+  --rule: #e6e8ec;                      /* 极轻隔断线 */
+  --dots: rgba(30, 30, 30, 0.075);      /* 20px 白板点阵 */
+
+  /* Open Color 5 色语义体系：深色墨水描边 / 极浅粉彩底 / Shade-2 焦点填充 */
+  --c-blue: #1971c2;   --bg-blue: #e7f5ff;   --tint-blue: #a5d8ff;   /* 主流程 / 输入 / Query */
+  --c-amber: #c26506;  --bg-amber: #fff9db;  --tint-amber: #ffec99;  /* 状态 / 索引 / Key / 队列 */
+  --c-green: #0b875b;  --bg-green: #ebfbee;  --tint-green: #b2f2bb;  /* 输出 / 命中 / Value / 通过 */
+  --c-red: #d6334c;    --bg-red: #fff5f5;    --tint-red: #ffc9c9;    /* 告警 / 掩码 / 瓶颈 / 裁剪 */
+  --c-purple: #6741d9; --bg-purple: #f3f0ff; --tint-purple: #d0bfff; /* 聚合 / 抽象 / 最终变换 */
+
+  /* 证据物便签（用于展示真实代码片段 / JSON / 原始 Payload） */
+  --artifact-bg: #1e2430;
+  --artifact-ink: #eef2f6;
+}
+body {
+  color: var(--ink);
+  background:
+    radial-gradient(circle, var(--dots) 0.9px, transparent 1.05px) 0 0 / 20px 20px,
+    var(--paper);
+  font: 500 clamp(13px, 1.15vw, 17px) / 1.4 var(--hand);
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+
+*{box-sizing:border-box}
+html,body{width:100vw;height:100vh;height:100dvh;margin:0;overflow:hidden}
+main{height:100%;width:min(94vw,1770px);margin:auto;display:grid;grid-template-rows:clamp(48px,7.5vh,76px) auto minmax(0,1fr) clamp(54px,8.2vh,84px)}
+header,footer,nav,.brand,.actions,button,#progress,.heading{display:flex;align-items:center}
+header,.heading,footer{justify-content:space-between}
+header{border-bottom:1px solid var(--rule)}
+.brand{font-weight:650;gap:.8em;white-space:nowrap}
+.brand b{color:var(--c-blue);font:700 1.05em var(--mono);border-right:1px solid var(--line);padding-right:.85em}
+button{color:var(--muted);font:inherit;white-space:nowrap;gap:.45em;justify-content:center;border:0;background:none;cursor:pointer;padding:.52em .69em;position:relative;isolation:isolate}
+nav{font-size:.91em;gap:.24em}
+nav button[aria-current=step],button:enabled:hover,#play{color:var(--c-blue);font-weight:650}
+nav button[aria-current=step]::after{content:"";position:absolute;bottom:0;left:9%;width:82%;height:2px;background:currentColor;transform:rotate(-1deg)}
+.heading{padding:clamp(13px,2.65vh,32px) 0 .25em;gap:1em}
+h1,p{margin:0}
+h1{font-size:clamp(20px,min(2.4vw,4vh),36px);font-weight:700;line-height:1.28;letter-spacing:.005em}
+p{font-size:clamp(13px,1.25vw,19px);color:var(--muted);margin-top:.48em}
+#hint{color:var(--c-blue);font-size:.91em;white-space:nowrap;align-self:flex-end;display:flex;gap:.45em;align-items:center}
+#hint svg,.actions svg{width:1.12em;height:1.12em;flex-shrink:0}
+section{display:grid;place-items:center;min-height:0;min-width:0;container-type:size}
+#board{position:relative;width:min(100cqw,222.2222cqh);aspect-ratio:1200/540}
+#scene{display:block;width:100%;height:100%;user-select:none}
+#slider{position:absolute;display:block;accent-color:var(--c-blue);height:28px;transform:translateY(-50%);margin:0;cursor:ew-resize}
+[hidden]{display:none!important}
+.mono,#progress,#keys kbd{font-family:var(--mono);letter-spacing:-.02em}
+footer{position:relative;border-top:1px solid var(--rule);color:var(--muted)}
+#progress{gap:1em}
+#progress b{color:var(--ink);font-size:1.05em}
+#progress i{display:inline-flex;gap:4px}
+#progress em{width:clamp(8px,1.1vw,19px);height:3px;background:var(--rule)}
+#progress .done{background:var(--c-blue)}
+.actions{position:absolute;left:50%;transform:translateX(-50%);gap:1.05em}
+.actions button{font-weight:600;color:var(--ink)}
+#play{min-width:7.2em;background:var(--bg-blue);outline:1px solid var(--tint-blue);border-radius:5px}
+#reset{color:var(--muted);font-weight:500}
+#keys{font-size:.8em}
+button:disabled{color:var(--line);cursor:default}
+:focus-visible{outline:2px dashed var(--c-blue)!important;outline-offset:3px}
+[role=button]{cursor:pointer}
+[role=button]:is(:hover,:focus-visible) .hit{stroke:var(--c-blue);stroke-dasharray:4 4;stroke-width:1.4}
+[role=button]:hover .label{fill:var(--c-blue)}
+.flow{animation:draw .49s ease-out backwards}
+.part{animation:ink .24s ease-out var(--delay) backwards}.part .flow{animation-delay:var(--delay)}
+.enter{animation:ink .25s ease-out backwards}
+@keyframes draw{from{stroke-dasharray:1;stroke-dashoffset:1}to{stroke-dasharray:1;stroke-dashoffset:0}}
+@keyframes ink{from{opacity:.12}to{opacity:1}}
+@media(max-width:1100px){main{width:96vw}nav{gap:0}nav button{padding:.48em .53em}.actions{gap:.45em}}
+@media(max-width:880px){#hint,#keys,#progress i{display:none}header{flex-direction:column;justify-content:center;gap:3px}main{grid-template-rows:74px auto 1fr 48px}nav{font-size:min(1.72vw,13px)}.actions{left:auto;right:0;transform:none;font-size:min(2.7vw,13px)}h1{font-size:clamp(16px,3.1vw,23px)}}
+@media(max-height:560px){main{grid-template-rows:36px auto 1fr 40px}.heading{padding:5px 0}h1{font-size:18px}p{margin:2px 0;font-size:12px}.brand{display:none}header{justify-content:center}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+<header><div class="brand"><b>M9</b>现代预训练配方六项升级原理</div><nav aria-label="快速跳转"></nav></header>
+<div class="heading"><div aria-live="polite"><h1></h1><p></p></div><div id="hint"></div></div>
+<section aria-label="交互白板"><div id="board">
+<svg id="scene" viewBox="0 0 1200 540" role="group" aria-label="原理图"></svg>
+<input id="slider" type="range" min="0" step="1" hidden>
+</div></section>
+<footer>
+<div id="progress"></div>
+<div class="actions"><button id="prev"></button><button id="play"></button><button id="next"></button><button id="reset"></button></div>
+<span id="keys"><kbd>← →</kbd> 切步　·　<kbd>Space</kbd> 播放</span>
+</footer>
+</main>
+<script>
+'use strict';
+const $=s=>document.querySelector(s), scene=$('#scene'), slider=$('#slider');
+const pages=[
+ ['总览','64M 骨架不变，六项升级如何协同？','先把训练数据分三段，再控制每一步能看什么、怎样更新，最后用同一把尺选出基座。','点击任一编号模块展开'],
+ ['1·DocMask','① 流式 DocMask 让每篇文档从位置 0 开始','遇到 EOS 就切断跨篇注意力、重置下一篇的位置，并跳过从篇尾猜下一篇首词的损失。','点击 Token，比较两侧视野'],
+ ['2·Z-Loss','② Z-Loss 如何拉回整体漂移的 logits？','所有分数一起抬高时，概率和交叉熵不变。给 logsumexp 加平方惩罚，就有了拉回它的梯度。','拖动 C，观察两条分支'],
+ ['3·动态Batch','③ 动态 Batch 预热，让每次更新逐渐看得更多','早期用同样多的 Token 换来更多次更新，随后累积更多微批，让不同方向的噪声相互抵消。','点击档位，观察向量合成'],
+ ['4·WSD','④ WSD 学习率先预热、再稳跑，最后集中退火','换数据时继承 AdamW 的一阶和二阶动量，前两段维持峰值学习率，到第三段才逐步缩小更新幅度。','拖动总步数，查看双尺'],
+ ['5·三段数据','⑤ 三段数据课程，逐步提高数学与代码的占比','先铺通用语料，再增加推理和代码，最后加入精选问答。每段都先去重，再排除评测题污染。','点击任一阶段查看配方'],
+ ['6·SWA','⑥ 五点 SWA 为什么没赢过最后一步？','模型还在下坡，早期快照会把平均权重拉回高处。先用 M1 锁定候选，再用独立的 M8 验真。','切换地形，观察平均点']
+];
+const initial=()=>({q:3,c:0,b:0,step:19351,stage:1,ideal:0});
+let state=initial(), page=0, timer=null, tick=0;
+const ink='var(--ink)',muted='var(--muted)',line='var(--line)',rule='var(--rule)',white='var(--surface)';
+const color=n=>'var(--c-'+n+')', bg=n=>'var(--bg-'+n+')',tint=n=>'var(--tint-'+n+')';
+const blue=color('blue'),green=color('green'),amber=color('amber'),red=color('red'),purple=color('purple');
+const fmt=n=>n.toLocaleString('en-US');
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+function sketchStroke(x,y,X,Y,phase=0){
+ const dx=X-x,dy=Y-y,len=Math.hypot(dx,dy)||1;
+ const jitter=t=>Math.sin(x*.17+y*.27+X*.31+Y*.37+phase*11+t)*Math.min(2.4,len*.02);
+ const pt=(r,t)=>`${(x+r*dx-jitter(t)*dy/len).toFixed(2)} ${(y+r*dy+jitter(t)*dx/len).toFixed(2)}`;
+ return `M${x} ${y} C${pt(.28,2)} ${pt(.69,5)} ${X} ${Y}`;
+}
+function sketchPath(d,c=ink,w=1.6,a=''){
+ return `<path d="${d}" stroke="${c}" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="${w}" vector-effect="non-scaling-stroke" ${a}/>`;
+}
+const stroke=(x,y,X,Y,c=ink,w=1.6,a='')=>sketchPath(sketchStroke(x,y,X,Y),c,w,a);
+const dash=(x,y,X,Y,c=line)=>stroke(x,y,X,Y,c,1.2,'stroke-dasharray="5 6"');
+const rect=(x,y,w,h,fill,a='')=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}" ${a}/>`;
+function sketchBox(x,y,w,h,{stroke:c=ink,fill=white,width=1.6,dashed=false}={}){
+ const edges=p=>sketchStroke(x,y,x+w,y,p)+sketchStroke(x+w,y,x+w,y+h,p)+sketchStroke(x+w,y+h,x,y+h,p)+sketchStroke(x,y+h,x,y,p);
+ const base=fill==='none'?'':rect(x,y,w,h,fill);
+ return base+(dashed?sketchPath(edges(0),c,1.25,'stroke-dasharray="7 6"'):sketchPath(edges(0),c,width)+sketchPath(edges(1),c,width*.5,'opacity=".45" transform="translate(.5 .42)"'));
+}
+function tip(x,y,a,c=ink,w=1.6,l=10){
+ const p=d=>`${x-l*Math.cos(a+d)} ${y-l*Math.sin(a+d)}`;
+ return sketchPath(`M${p(.46)} Q${x-l*.4*Math.cos(a)} ${y-l*.4*Math.sin(a)} ${x} ${y} L${p(-.46)}`,c,w);
+}
+function sketchArrow(x,y,X,Y,c=ink,w=1.6,dashed=false){
+ return stroke(x,y,X,Y,c,w,dashed?'stroke-dasharray="5 5"':'pathLength="1" class="flow"')+tip(X,Y,Math.atan2(Y-y,X-x),c,w);
+}
+const zone=(x,y,w,h)=>sketchBox(x,y,w,h,{stroke:line,fill:'none',dashed:true});
+const dot=(x,y,r,c,edge='none',w=1.5)=>`<circle cx="${x}" cy="${y}" r="${r}" fill="${c}" stroke="${edge}" stroke-width="${w}"/>`;
+const hatch=n=>`url(#hachure-${n})`;
+const defs='<defs>'+['blue','red','green','amber','purple'].map(n=>`<pattern id="hachure-${n}" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M 4 0 V 8" stroke="${color(n)}" opacity=".4" stroke-width="1"/></pattern>`).join('')+'</defs>';
+function txt(x,y,s,size=16,c=ink,a='start',w=500,cls=''){
+ return `<text x="${x}" y="${y}" fill="${c}" text-anchor="${a}" font-size="${size}" font-weight="${w}" class="${cls}">${esc(s)}</text>`;
+}
+const num=(x,y,s,size=16,c=ink,a='start',w=550)=>txt(x,y,s,size,c,a,w,'mono');
+const mid=(x,y,s,size=16,c=ink,w=550)=>txt(x,y,s,size,c,'middle',w);
+const title=(x,y,s,c=ink)=>txt(x,y,s,20,c,'start',650,'label');
+const group=(x,y,s,a='')=>`<g transform="translate(${x} ${y})" ${a}>${s}</g>`;
+function action(key,v,label,x,y,w,h,body){
+ const pressed=key==='page'?'':`aria-pressed="${state[key]===v}"`;
+ return `<g tabindex="0" role="button" data-key="${key}" data-v="${v}" aria-label="${esc(label)}" ${pressed}>${body}${rect(x,y,w,h,'transparent','class="hit"')}</g>`;
+}
+function choice(key,v,x,y,w,s){
+ const on=state[key]===v;
+ return action(key,v,s,x-3,y-3,w+6,42,sketchBox(x,y,w,36,{fill:on?bg('blue'):white,stroke:on?blue:line,width:on?1.6:1})+mid(x+w/2,y+24,s,16,on?blue:muted,on?650:500));
+}
+function evidence(x,y,w,s){
+ return sketchBox(x,y,w,36,{stroke:'var(--artifact-bg)',fill:'var(--artifact-bg)',width:1})+num(x+w/2,y+24,s,15,'var(--artifact-ink)','middle');
+}
+function range(x,y,w,max,value,label){
+ slider.hidden=false;slider.max=max;slider.value=value;slider.setAttribute('aria-label',label);
+ Object.assign(slider.style,{left:x/12+'%',top:y/5.4+'%',width:w/12+'%'});
+}
+
+
+// Overview. The two paths into selection are independent candidates.
+function overview(){
+ let s=title(14,37,'语料入口')+title(254,37,'64M 训练循环')+num(794,36,'61,356,288 params',14,muted,'end')+title(866,37,'离线选拔');
+ s+=zone(230,58,580,340);
+ let papers='';
+ for(let j=2;j>=0;j--){
+  const x=43+j*13,y=112-j*10;
+  papers+=group(x,y,sketchBox(0,0,93,104,{stroke:blue,fill:j?tint('blue'):white})+
+   rect(12,12,68,21,bg('blue'))+rect(12,12,68,21,hatch('blue'))+
+   [68,50,63,38].map((l,i)=>stroke(13,48+i*12,13+l,48+i*12,blue,1.3)).join(''),`style="transform-origin:${x+46}px ${y+55}px"`);
+ }
+ s+=action('page',5,'三段数据课程',9,75,184,270,papers+mid(101,259,'⑤ 三段数据课程',20,ink,650)+num(101,290,'2.64B tokens',18,blue,'middle')+mid(101,324,'M8 · 13-gram 防污染',15,muted));
+ s+=sketchArrow(165,161,264,161,blue)+mid(213,145,'打包',14,blue);
+ function module(i,x,y,name,caption,icon,tone){
+  const c=color(tone);
+  return action('page',i,name,x-5,y-5,230,104,sketchBox(x,y,220,94,{stroke:c,fill:bg(tone)})+group(x+13,y+22,icon)+
+   txt(x+73,y+37,name,18,ink,'start',650,'label')+txt(x+73,y+66,caption,15,c));
+ }
+ let mask='',loss='',batch='',lr='';
+ for(let i=0;i<4;i++)for(let j=0;j<4;j++){
+  const on=i>=j&&Math.floor(i/2)===Math.floor(j/2);
+  mask+=rect(1+j*12,i*12,10,10,on?blue:white,`stroke="${on?blue:line}" stroke-width=".65"`);
+ }
+ loss=sketchPath('M1 4 Q24 87 49 4',purple,2)+dot(35,36,4,purple)+stroke(1,48,49,48,purple,1.2);
+ batch=[-19,-7,9,19].map(d=>sketchArrow(0,25,43,25+d,blue,1.25)).join('')+sketchArrow(0,25,51,25,ink,2);
+ lr=sketchPath('M0 46 L5 5 L32 5 Q33 26 51 45',amber,2.2)+dash(5,46,50,46);
+ s+=module(1,274,115,'① DocMask','篇内 RoPE 重置',mask,'blue')+
+    module(2,274,267,'② Z-Loss','输出端 × 1e-4',loss,'purple')+
+    module(3,555,267,'③ 动态 Batch','累积 1 → 2 → 4',batch,'blue')+
+    module(4,555,115,'④ WSD 退火','1 − √p · 继承动量',lr,'amber');
+ s+=sketchArrow(384,212,384,262)+txt(397,244,'logits',14,muted)+sketchArrow(498,314,550,314)+mid(525,298,'梯度',13,muted)+sketchArrow(665,263,665,213)+txt(677,244,'更新',14,muted);
+ s+=sketchPath('M665 111 V85 H384 V110',muted,1.35,'stroke-dasharray="5 6"')+tip(384,110,Math.PI/2,muted)+rect(449,72,150,25,'var(--paper)')+mid(524,90,'AdamW · 下一步',15,muted);
+ s+=sketchArrow(780,161,857,161)+mid(832,145,'快照',13,muted);
+ let swa='';
+ for(let i=0;i<5;i++)swa+=dot(891+18*i,117+[0,11,-4,6,-2][i],5,white,purple)+stroke(891+18*i,135,926,164,purple,1);
+ swa+=dot(926,164,6,purple)+title(987,129,'⑥ 离线 5 点 SWA',purple)+num(987,159,'FP32 → FP64',16,muted);
+ s+=action('page',6,'离线 5 点 SWA',866,83,316,109,sketchBox(868,86,312,103,{stroke:purple,fill:bg('purple')})+swa);
+ s+=sketchArrow(1025,193,1025,244,purple)+txt(1039,224,'SWA',14,purple);
+ s+=sketchPath('M837 162 V265 H910',ink,1.45,'pathLength="1" class="flow"')+tip(910,265,0)+num(866,249,'RAW',14,muted);
+ s+=mid(1030,272,'M1 主尺先锁定 RAW',19,ink,650)+sketchArrow(1026,287,1026,317,green);
+ s+=sketchBox(893,324,265,59,{stroke:green,fill:bg('green')})+num(1025,361,'V2-M9-anneal',24,green,'middle',700);
+ s+=stroke(11,428,1188,428,line,1.1)+txt(14,469,'实测摘要',18,ink,'start',650)+num(14,501,'M6 → M9',14,muted);
+ [['Base 主动停止率','0% → 36.25%'],['格式遵循','15.0% → 17.5%'],['常识均分','33.0% → 33.5%'],['Stage 2 / 3','0 Spike']].forEach(([k,v],i)=>{
+  const x=[192,461,734,1013][i];
+  s+=txt(x,467,k,16,muted)+num(x,502,v,22,i===0?green:ink,'start',650);
+ });
+ return s+stroke(190,512,336,509,green,1.6);
+}
+const tokens=['文A1','文A2','<EOS>','文B1','文B2','<EOS>'];
+function docMask(){
+ const q=state.q;
+ let s=txt(48,40,'选择 Query',17,muted);
+ tokens.forEach((t,i)=>{
+  const x=215+i*134+(i>=3?18:0);
+  s+=choice('q',i,x,15,121,t);
+ });
+ s+=dash(619,10,619,58)+dash(600,81,600,457);
+ for(const modern of [false,true]){
+  const start=modern?612:8, base=modern&&q>=3?3:0;
+  let g=title(18,98,modern?'M9 · 按篇隔离':'M6 · 跨篇串台',modern?green:ink);
+  g+=num(562,98,modern?'pos = [0,1,2 | 0,1,2]':'pos = [0,1,2,3,4,5]',16,muted,'end');
+  const x=82,y=151,d=40;
+  g+=num(14,137,'Q \\ K',14,muted);
+  for(let i=0;i<6;i++){
+   const cy=y+d*i,cx=x+d*i;
+   g+=num(cx+20,137,tokens[i],12.5,i>=base&&i<=q?blue:muted,'middle',600);
+   g+=num(68,cy+25,tokens[i],15,i===q?blue:muted,'end',i===q?700:500);
+   for(let j=0;j<6;j++){
+    const X=x+d*j,cross=i>=3&&j<3,allowed=j<=i&&!(modern&&cross);
+    const tone=cross?'red':i>=3?'green':'blue';
+    g+=rect(X,cy,d,d,cross?bg('red'):allowed?(i===q?tint(tone):bg(tone)):white,`stroke="${line}" stroke-width=".65"`);
+    if(cross)g+=rect(X,cy,d,d,hatch('red'));
+    if(cross&&modern)g+=num(X+20,cy+25,'−∞',15,red,'middle');
+    else if(allowed)g+=dot(X+20,cy+20,i===q?5.4:3.5,color(tone));
+   }
+  }
+  g+=sketchBox(x,y+q*d,6*d,d,{stroke:blue,fill:'none',width:2})+tip(78,y+q*d+20,0,blue,2,8);
+  const target=modern&&q%3===2?'-100':tokens[q+1]||'下一篇首词';
+  const visible=tokens.slice(base,q+1);
+  g+=num(352,163,`Q = ${tokens[q]}`,18,blue)+num(352,194,`pos[${q}] = ${q-base}`,17);
+  g+=txt(352,235,`可见的 Key（${visible.length} 个）`,15,muted);
+  for(let j=0;j<visible.length;j+=3)g+=num(352,262+j*8,visible.slice(j,j+3).join(' '),16,modern?green:ink);
+  g+=txt(352,328,'下一词目标',15,muted)+num(352,357,`y[${q}] = ${target}`,17,q%3===2?(modern?green:red):ink);
+  g+=stroke(18,410,558,410,rule,1.2)+txt(18,439,modern?'y[2] = -100，忽略跨篇目标':'<EOS> → 文B1，强学跨篇跳转',16,modern?green:red,'start',600);
+  g+=txt(558,439,modern?'按整步有效目标 N_step 归一化':'红色斜线区仍可见',14,muted,'end');
+  s+=group(start,0,g);
+ }
+ return s+evidence(28,479,323,'跨篇梯度 = 0.000e+00')+txt(398,504,'L4 FlexAttention  64.2K tok/s（较 4D SDPA +15.6%）',16,ink)+txt(1171,504,'Val 沿用无掩码口径',16,muted,'end');
+}
+
+
+function zLoss(){
+ const c=state.c,z=[c+2,c+1,c],m=Math.max(...z);
+ const ex=z.map(v=>Math.exp(v-m)),sum=ex.reduce((a,b)=>a+b),p=ex.map(v=>v/sum);
+ const ce=-Math.log(p[0]),Z=m+Math.log(sum),loss=1e-4*Z*Z;
+ const penalty=loss.toFixed(loss<.1?5:2),tone=c>=100?'red':'purple';
+ range(223,42,508,1000,c,'漂移量 C');
+ let s=title(20,49,'漂移量')+num(106,50,'C = '+c,21,blue)+num(218,78,'0',14,muted)+num(730,78,'1000',14,muted,'end');
+ s+=choice('c',0,785,23,149,'正常 C=0')+choice('c',1000,960,23,216,'严重漂移 C=1000');
+ s+=title(23,141,'输出分数')+num(23,178,'[2+C, 1+C, 0+C]',18,blue);
+ // Separate the common offset from the residual to keep unit differences visible.
+ z.forEach((v,i)=>{
+  const y=211+i*61,w=(v-c)*49;
+  s+=num(24,y+23,'z'+['₁','₂','₃'][i],16,muted)+rect(65,y,105,32,bg('blue'))+rect(65,y,105*c/1000,32,tint('blue'))+
+    rect(170,y,w,32,hatch('blue'))+sketchBox(65,y,105+w,32,{fill:'none',stroke:blue,width:1.25})+num(286,y+23,v,18,ink);
+ });
+ s+=mid(117,400,'公共偏移 C',14,blue)+mid(222,400,'相对差值',14,muted)+txt(23,431,'分段示意 · 第一类为正确答案',14,muted);
+ s+=sketchPath('M344 287 H384 V180 H431 M384 287 V383 H431',ink,1.5)+tip(431,180,0)+tip(431,383,0);
+ s+=zone(446,94,731,166)+title(468,126,'Softmax 只看相对差值')+num(1149,126,'CE = −log P₁',15,muted,'end');
+ p.forEach((v,i)=>{
+  const y=143+35*i;
+  s+=num(470,y+16,'P'+['₁','₂','₃'][i],15,muted)+rect(509,y,362,19,'var(--rule)')+rect(509,y,v*362,19,tint('green'))+
+  stroke(509,y+19,509+v*362,y+19,green,1.4)+num(887,y+16,(100*v).toFixed(1)+'%',16,green);
+ });
+ s+=num(1060,190,ce.toFixed(4),28,ink,'middle',650)+mid(1060,224,'CE Loss 不变',16,green);
+ s+=zone(446,282,731,170)+title(468,316,'Z-Loss 看绝对尺度')+num(468,355,'Z = log(Σ exp(zⱼ)) = 2.4076 + C ≈ '+Z.toFixed(4),17)+num(468,390,'∂L / ∂C = 2 × 1e-4 × Z',16,muted);
+ s+=num(468,427,'= '+(2e-4*Z).toFixed(6),17,color(tone))+num(1051,321,'1e-4 × Z²',16,muted,'middle')+num(1051,370,penalty,32,color(tone),'middle',700);
+ s+=rect(940,394,222,18,rule)+rect(940,394,222*loss/100.49,18,tint(tone))+stroke(940,394,940,412,color(tone),2)+mid(1051,438,c>100?'梯度把 Z 拉向 0':'惩罚很小，随 Z² 增长',14,color(tone));
+ return s+evidence(22,479,339,'训练  L = CE + 1e-4 · Z²')+txt(393,503,'只作用于训练的有效目标，降低 BF16 训练中数值失控的风险。',16)+txt(1176,503,'推理 Softmax 不变',16,green,'end',650);
+}
+function batch(){
+ const b=state.b,n=1<<b;
+ let s=title(19,37,'Stage 1 · 前 1,600 步预热')+num(1179,37,'mb = 32   ·   grad_accum = [1, 2, 4]   ·   ≈ 78.6M tok',16,muted,'end');
+ const times=['1–800','801–1,600','1,601+'];
+ times.forEach((t,i)=>{
+  const x=20+i*409,k=1<<i,on=i===b;
+  let a=sketchBox(x,65,336,92,{stroke:on?blue:line,fill:on?bg('blue'):white,width:on?1.7:1.1});
+  a+=txt(x+18,99,`档 ${i+1}  (×${k})`,19,on?blue:ink,'start',650)+num(x+316,99,'step '+t,15,muted,'end');
+  for(let j=0;j<k;j++)a+=sketchBox(x+20+23*j,118,17,18,{fill:on?tint('blue'):rule,stroke:on?blue:line,width:1});
+  a+=num(x+316,134,`accum=${k} · ${k*32}K tok/step`,15,on?blue:muted,'end');
+  s+=action('b',i,`档 ${i+1} (×${k})`,x-4,61,344,100,a);
+  if(i<2)s+=sketchArrow(x+348,110,x+397,110,line);
+ });
+ s+=title(20,208,'微批梯度如何合成？')+txt(680,207,'等有效目标数示例 · 箭头表示负梯度',14,muted,'end')+dash(714,191,714,451);
+ const vectors=[[1, .72],[1,-.32],[1,.38],[1,-.78]].slice(0,n);
+ let X=82,Y=363;
+ s+=dash(50,363,667,363)+dot(X,Y,4,ink)+txt(68,394,'起点',14,muted);
+ vectors.forEach(([x,y],i)=>{
+  const u=X+444*x/n,v=Y-155*y/n;
+  const cy=(Y+v)/2;
+  let a=sketchArrow(X,Y,u,v,blue,2.2)+num((X+u)/2,cy-21,'−g'+['₁','₂','₃','₄'][i]+(n>1?'/'+n:''),15,blue,'middle');
+  s+=`<g style="--delay:${i*.32}s" class="part">${a}</g>`;
+  X=u;Y=v;
+ });
+ const final=n===1?dot(X,Y,6,green):sketchArrow(82,363,X,Y,green,3.2);
+ s+=`<g class="part" style="--delay:${n*.32}s">${final}${txt(545,Y+6,'合成方向',17,green,'start',650)}</g>`;
+ s+=num(82,441,`−Σgᵢ / ${n} = [1, ${(vectors.reduce((a,v)=>a+v[1],0)/n).toFixed(2)}]`,17,green)+txt(678,441,'实际更新再由 AdamW 调整',14,muted,'end');
+ s+=title(751,215,['早期 · 小批快跑','过渡 · 平滑噪声','满载 · 稳定推进'][b],blue)+num(751,263,`32 × 1,024 × ${n} = ${fmt(32768*n)} tok`,18);
+ const why=[['每个微批就更新一次。','同样的 Token 预算能更新更多次，','更快离开随机初始化的高损失区。'],['两个微批合成一次更新。','若每份梯度噪声独立、同方差，','取平均后的方差减半。'],['四个微批合成一次更新。','独立同方差时，噪声方差降至 1/4。','切档时学习率不会跟着跳变。']][b];
+ why.forEach((t,i)=>s+=txt(751,309+34*i,t,17,i?muted:ink));
+ s+=stroke(752,399,1158,399,rule,1.2)+num(751,433,'LR 与累积档位解耦',16,muted);
+ return s+stroke(20,466,1178,466,line,1)+num(21,505,'DeterministicSampleCursor',17,ink)+txt(341,505,'断点续训从同一条样本接着读',16,muted)+evidence(796,481,381,'续训 loss_diff = 0.000e+00');
+}
+
+// WSD uses completed optimizer steps. Zero is the pre-training origin.
+const end1=12745,end2=18351,end3=21116;
+const anneal=[[0,1.2471,1.0252],[500,1.2254,.9453],[1000,1.2129,.9265],[1500,1.2036,.9142],[2000,1.1960,.9049],[2500,1.1898,.8978],[2765,1.1882,.8959]];
+function learningRate(t){
+ if(t<=400)return 8e-4*t/400;
+ return t<=end2?8e-4:1e-5+7.9e-4*(1-Math.sqrt((t-end2)/2765));
+}
+function budget(t){
+ return Math.min(t,800)*32768+Math.min(800,Math.max(0,t-800))*65536+Math.max(0,t-1600)*131072;
+}
+function metrics(t){
+ const points=t<=end1?[[0,4.2317,null],[end1,1.1981,null]]:t<=end2?[[end1,1.1981,1.1407],[end2,1.2471,1.0160]]:anneal;
+ const u=t>end2?t-end2:t;
+ const next=points.findIndex(p=>p[0]>=u),a=points[Math.max(next-1,0)],b=points[next];
+ const f=(u-a[0])/(b[0]-a[0]||1);
+ const val=j=>a[j]===null?'—':(a[j]+(b[j]-a[j])*f).toFixed(4);
+ return [val(1),val(2),u===b[0]];
+}
+function schedule(){
+ const t=state.step,st=t<=end1?1:t<=end2?2:3,rate=learningRate(t);
+ const x=v=>77+749*v/end3,y=v=>302-v*235000;
+ const [main,diag,measured]=metrics(t);
+ let s=title(15,33,'学习率 LR')+stroke(171,26,213,26,amber,2.5)+txt(223,32,'M9 WSD',16)+dash(349,27,392,27,muted)+txt(405,32,'M6 Cosine · 同跨度示意',15,muted);
+ s+=num(826,32,'p = (step − 18,351) / 2,765',14,muted,'end');
+ for(const [i,v] of [[0,0],[4,.0004],[8,.0008]]){
+  s+=num(63,y(v)+5,i?i+'e-4':'0',14,muted,'end')+stroke(77,y(v),826,y(v),i?rule:line,1);
+ }
+ s+=stroke(77,83,77,302,line,1)+dash(x(end1),78,x(end1),313)+dash(x(end2),78,x(end2),313);
+ for(const [k,st,en,c] of [['Stage 1 · 预热后稳跑',0,end1,ink],['Stage 2 · 续稳',end1,end2,ink],['Stage 3',end2,end3,green]]){
+  s+=mid((x(st)+x(en))/2,78,k,16,c,650);
+ }
+ function curve(a,b,fn,n){
+  let d='';
+  for(let i=0;i<=n;i++){
+   const v=a+(b-a)*i/n;
+   d+=(i?' L':'M')+x(v).toFixed(2)+' '+y(fn(v)).toFixed(2);
+  }
+  return d;
+ }
+ s+=sketchPath(curve(400,end3,v=>1e-5+7.9e-4*(1+Math.cos(Math.PI*(v-400)/(end3-400)))/2,130),muted,1.6,'stroke-dasharray="6 6"');
+ s+=sketchPath(curve(0,400,learningRate,1),blue,2.8)+sketchPath(curve(400,end2,learningRate,1),amber,2.8)+sketchPath(curve(end2,end3,learningRate,170),green,2.8);
+ s+=stroke(x(t),111,x(t),303,blue,1.15,'stroke-dasharray="3 4" opacity=".55"');
+ s+='<g style="paint-order:stroke;stroke:var(--paper);stroke-width:5;stroke-linejoin:round">';
+ s+=num(106,199,'400 步',14,blue)+num(106,222,'Warmup',14,blue)+num(321,101,'Stable · 8e-4',15,amber,'middle');
+ s+=num(x(end1)-12,151,'接续 m/v',14,muted,'end')+num(x(end2)-12,151,'接续 m/v',14,muted,'end');
+ s+=num(680,226,'1 − √p',16,green,'middle')+num(825,244,'1e-5',14,green,'end');
+ s+='</g>';
+ for(const v of [0,end1,end2,end3]){
+  s+=num(x(v),331,fmt(v),14,muted,'middle');
+  if(v===end1||v===end2)s+=dot(x(v),y(.0008),5,white,amber,2);
+ }
+ s+=dot(x(t),y(rate),6,blue,white,2);
+ range(69,358,765,end3,t,'当前总步数');
+ s+=txt(16,364,'步数',15,muted);
+ s+=dash(858,12,858,378)+title(889,35,`Stage ${st} · ${t<=400?'预热':st===3?'退火':'稳定'}`,blue)+num(1179,35,fmt(t)+' 步',18,blue,'end');
+ s+=txt(889,86,'当前 LR',16,muted)+num(1179,86,rate.toFixed(8),20,ink,'end',650)+txt(889,129,'已训练 Token',16,muted)+num(1179,129,fmt(budget(t)),17,ink,'end');
+ s+=txt(1179,157,`按步累计 · ${(budget(t)/1e9).toFixed(2)}B`,14,muted,'end')+stroke(889,180,1178,180,line,1);
+ s+=title(889,218,'验证集 BPB ↓')+txt(1179,218,measured?'实测点':'线性插值',14,measured?green:muted,'end');
+ s+=num(889,267,'M1 val_bpb',16,muted)+num(1179,267,main,23,ink,'end',650)+num(889,311,'diag_val_bpb',16,muted)+num(1179,311,diag,23,green,'end',650);
+ s+=txt(889,356,['沿用 M1，没有独立副尺','副尺匹配中训数据分布','退火另换副尺，从 1.0252 起算'][st-1],15,muted);
+ s+=stroke(17,393,1182,393,line,1)+title(18,430,'两次交接 · 平稳继承 AdamW 动量');
+ s+=num(18,466,'init_from + init_optimizer=true',17,blue)+txt(18,504,'13 项交接 · m/v 不断档',15)+num(247,504,'Stage2 step 50 grad_norm=0.198',14,muted);
+ s+=dash(540,412,540,522)+title(571,430,'Stage 3 · 退火实测');
+ for(const j of [1,2]){
+  const y0=j===1?461:505,c=j===1?blue:green;
+  s+=txt(571,y0+5,j===1?'主尺':'副尺',16,c)+num(637,y0+5,anneal[0][j].toFixed(4)+' → '+anneal.at(-1)[j].toFixed(4),17,ink);
+  const pts=anneal.map(p=>[865+p[0]/2765*299,y0-13+26*(anneal[0][j]-p[j])/(anneal[0][j]-anneal.at(-1)[j])]);
+  s+=sketchPath('M'+pts.map(a=>a.join(' ')).join(' L'),c,1.65)+pts.map(([X,Y])=>dot(X,Y,3,c)).join('');
+  if(t>=end2)s+=dot(865+(t-end2)/2765*299,y0-13+26*(anneal[0][j]-(j===1?main:t===end2?1.0252:diag))/(anneal[0][j]-anneal.at(-1)[j]),5,white,c,2);
+ }
+ return s;
+}
+const courses=[
+ {name:'通用底座',size:'1.54B',sum:'30.0%',mix:[['数学',12.3],['代码',17.7],['中文通用',36.0],['维基',17.6],['英文',16.4]],detail:'中文通用 36.0% · 维基 17.6% · 英文 16.4%',diag:'沿用冻结的 M1 val.bin',main:'4.2317 → 1.1981',aux:'无独立副尺'},
+ {name:'中训加码',size:'0.73B',sum:'48.8%',mix:[['数学',25.7],['代码',23.1],['中文',40.4],['英文教材',10.7]],detail:'中文教育 25.1% + 维基 15.3% · 英文教科书 10.7%',diag:'val_diag · 3.50 MB · 1,005 篇',main:'1.1981 → 1.2471',aux:'1.1407 → 1.0160'},
+ {name:'精选退火',size:'0.36B',sum:'59.8%',mix:[['数学',36.3],['代码',23.5],['精英中英',34.9],['问答',5.3]],detail:'精英中英 34.9% · COIG-CQIA 问答 5.3%',diag:'val_diag · 3.50 MB · 1,397 篇',main:'1.2471 → 1.1882',aux:'1.0252 → 0.8959'}
+];
+function curriculum(){
+ const active=state.stage,sel=courses[active];
+ let s=title(16,29,'按真实 Token 占比配料')+txt(1184,29,'阶段占比独立舍入 · Stage 2 合计 99.9%，条宽归一化',14,muted,'end');
+ courses.forEach((o,i)=>{
+  const y=53+i*82,on=i===active;
+  let row=txt(22,y+24,'Stage '+(i+1),19,on?blue:ink,'start',650,'label')+txt(22,y+49,o.name+' · '+o.size,15,muted);
+  const total=o.mix.reduce((a,b)=>a+b[1],0);
+  let x=182;
+  o.mix.forEach(([name,v],j)=>{
+   const w=832*v/total,c=j===0?'blue':j===1?'purple':j===3&&i===2?'green':null;
+   const fill=c?(on?tint(c):bg(c)):j%2?white:'var(--rule)';
+   row+=rect(x,y,w,60,fill);
+   if(j===1)row+=rect(x,y,w,60,hatch('purple'));
+   if(j)row+=stroke(x,y,x,y+60,line,1);
+   row+=mid(x+w/2,y+23,name,w<52?13:15,c?color(c):ink,600)+num(x+w/2,y+45,v.toFixed(1)+'%',w<52?13:16,ink,'middle');
+   x+=w;
+  });
+  row+=sketchBox(182,y,832,60,{stroke:on?blue:line,fill:'none',width:on?1.8:1})+mid(1105,y+20,'数学 + 代码',15,muted)+num(1105,y+49,o.sum,23,on?blue:ink,'middle',650);
+  if(on)row+=stroke(8,y+5,8,y+55,blue,3.3);
+  s+=action('stage',i,'Stage '+(i+1)+' '+o.name,3,y-5,1188,70,row);
+ });
+ s+=zone(12,300,1173,99)+txt(32,334,'Stage '+(active+1)+' · '+sel.name,18,blue,'start',650)+txt(32,373,sel.detail,15)+txt(471,334,'分层验证集',16,muted)+num(471,373,sel.diag,15);
+ s+=txt(803,334,'M1 主尺',15,muted)+num(1161,334,sel.main,17,ink,'end')+txt(803,373,'阶段副尺',15,muted)+num(1161,373,sel.aux,17,green,'end');
+ s+=title(16,439,'入库前的三道检查')+num(1184,439,'2,636,834,266 tokens · 2.64B',15,muted,'end');
+ const gates=[[16,277,'全局分片打乱','收齐全部分片再打乱'],[366,355,'跨阶段去重 · SHA-256','16 字节指纹 · 2,025,631 个唯一值'],[796,388,'M8 13-gram 双重防污染','采集拦截 5,849 篇 → 入库 0 命中']];
+ gates.forEach(([x,w,a,b],i)=>{
+  const c=i===2?green:muted;
+  s+=sketchPath(`M${x} 458 L${x+w} 466 M${x} 531 L${x+w} 523`,line,1.2)+mid(x+w/2,486,a,17,ink,650)+mid(x+w/2,512,b,15,c);
+  if(i<2)s+=sketchArrow(x+w+11,495,x+w+61,495,blue);
+ });
+ return s;
+}
+
+function swa(){
+ const ideal=!!state.ideal;
+ let s=choice('ideal',1,16,13,175,'理想平底盆地')+choice('ideal',0,210,13,210,'M9 实测仍在下坡');
+ s+=txt(668,37,'Loss 等高线 · 坐标示意',14,muted,'end')+dash(697,10,697,522);
+ const steps=[1935,2142,2350,2558,2765];
+ const center=ideal?[340,256]:[567,374];
+ const pts=ideal?steps.map((_,i)=>[340+188*Math.cos(i*Math.PI*.4-1.92),256+109*Math.sin(i*Math.PI*.4-1.92)]):[[95,122],[175,207],[290,194],[367,325],[511,344]];
+ const mean=pts.reduce(([x,y],[a,b])=>[x+a/5,y+b/5],[0,0]);
+ let plot='';
+ for(let i=1;i<=9;i++){
+  const rx=(ideal?39:67)*i,ry=(ideal?23:37)*i;
+  const points=Array.from({length:101},(_,k)=>{
+   const a=k*Math.PI/50,h=1+.049*Math.sin(3*a+i*.13)+.022*Math.cos(5*a);
+   return [center[0]+rx*h*Math.cos(a),center[1]+ry*h*Math.sin(a)-.18*rx*Math.cos(a)];
+  });
+  const d='M'+points.map(p=>p.map(v=>v.toFixed(2)).join(' ')).join(' L')+' Z';
+  if(i===2)plot+=`<path d="${d}" fill="${bg('green')}" opacity=".85"/>`;
+  plot+=sketchPath(d,i<=2?green:line,1.1,'opacity=".75"');
+ }
+ s+=`<clipPath id="terrain"><rect x="9" y="72" width="665" height="350"/></clipPath><g clip-path="url(#terrain)">${plot}</g>`;
+ s+=sketchPath('M'+pts.map(p=>p.join(' ')).join(' L'),blue,1.8,'pathLength="1" class="flow"');
+ const offsets=ideal?[[-9,-17],[18,-7],[13,24],[-16,26],[-12,-17]]:[[0,-17],[-16,23],[-12,-19],[-15,27],[13,-18]];
+ pts.forEach(([x,y],i)=>{
+  const [dx,dy]=offsets[i];
+  s+=dash(x,y,...mean,purple)+dot(x,y,6,i===4?green:blue,white,2)+num(x+dx,y+dy,steps[i]+(i===4?' RAW':''),15,i===4?green:ink,dx<0?'end':'start',650);
+ });
+ const [mx,my]=mean;
+ s+=dot(mx,my,11,white,purple,2)+dot(mx,my,5,purple)+stroke(mx+8,my-8,mx+43,my-49,purple,1.4)+num(mx+48,my-47,'w_SWA',18,purple,'start',700);
+ if(!ideal)s+=num(178,112,'lr ≈ 1.4e-4',15,muted)+txt(560,399,'更低',15,green);
+ s+=txt(15,454,'Stage 3 末段 30% · 5 份 FP32 快照',16,ink,'start',650)+num(668,454,'FP64 · w_SWA = Σwᵢ / 5',16,purple,'end');
+ s+=txt(15,492,ideal?'五个点围着谷底波动，等权质心落在更低的谷心。':'早期权重还在坡上，等权平均把结果从末步往回拉。',17,ink)+txt(15,521,ideal?'这是理想情形。右侧保留 M9 实际选拔结果。':'平均的是权重。合并后重新验证，BPB 比 RAW 高约 0.00085。',15,muted);
+ s+=title(730,39,'① 只看 M1 主尺，锁定官方基座')+txt(731,79,'全量 val_bpb@1024 · 越低越好，平局取 RAW',15,muted);
+ s+=num(731,121,'RAW   1.1882',19,green,'start',650)+num(1176,121,'SWA   1.1891',19,ink,'end');
+ s+=stroke(732,135,875,133,green,1.6)+num(1176,158,'Δ ≈ +0.00085',15,purple,'end');
+ s+=sketchBox(731,177,443,54,{stroke:green,fill:bg('green')})+num(952,211,'RAW → V2-M9-anneal',22,green,'middle',700);
+ s+=sketchArrow(754,240,754,280,muted)+num(782,265,'selection_lock.json',15,muted);
+ s+=title(730,313,'② 独立 M8 · 1,160 题验真')+txt(733,350,'指标',15,muted)+num(973,350,'RAW',16,green,'end')+num(1169,350,'SWA',16,muted,'end')+stroke(730,362,1175,362,line,1);
+ [['常识','33.5%','33.4%'],['格式','17.5%','15.0%'],['数学','1.25%','1.25%']].forEach(([k,v,a],i)=>{
+  const y=392+i*39;
+  s+=txt(733,y,k,16)+num(973,y,v,17,green,'end',650)+num(1169,y,a,17,ink,'end');
+ });
+ return s+txt(731,516,'三项两胜一平。M8 只验真，不参与挑选。',16,green,'start',600);
+}
+const scenes=[overview,docMask,zLoss,batch,schedule,curriculum,swa];
+const icon=d=>`<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
+$('nav').innerHTML=pages.map(([name],i)=>`<button data-page="${i}">${name}</button>`).join('');
+$('#prev').innerHTML=icon('M14 5l-7 7 7 7')+'上一步';
+$('#next').innerHTML='下一步'+icon('M10 5l7 7-7 7');
+$('#reset').innerHTML=icon('M3 10a9 9 0 1 1 2 8 M3 4v6h6')+'复位';
+function paint(fade=true){
+ const focus=scene.contains(document.activeElement)?document.activeElement:null;
+ const item=focus?.dataset.key,idx=focus?.dataset.v;
+ slider.hidden=page!==2&&page!==4;
+ scene.innerHTML=defs+`<g class="${fade?'enter':''}">${scenes[page]()}</g>`;
+ if(item)scene.querySelector(`[data-key="${item}"][data-v="${idx}"]`)?.focus({preventScroll:true});
+}
+function playback(){
+ $('#play').innerHTML=timer?icon('M8 5v14M16 5v14')+'暂停播放':icon('M6 4l13 8-13 8z')+'自动播放';
+ $('#play').setAttribute('aria-pressed',String(!!timer));
+}
+function pause(){
+ if(timer){clearInterval(timer);timer=null;}
+ playback();
+}
+function go(i,auto=false){
+ if(!auto){pause();tick=0;}
+ page=Math.max(0,Math.min(6,i));
+ const [,name,why,hint]=pages[page];
+ $('h1').textContent=name;$('p').textContent=why;
+ $('#hint').innerHTML=icon('M4 3l6 17 2-7 7-2z M14 15l6 6')+hint;
+ scene.setAttribute('aria-label',name);
+ document.querySelectorAll('nav button').forEach((button,n)=>n===page?button.setAttribute('aria-current','step'):button.removeAttribute('aria-current'));
+ $('#progress').innerHTML=`<b>${page+1} / 7</b><i aria-hidden="true">${pages.map((_,j)=>`<em class="${j<=page?'done':''}"></em>`).join('')}</i>`;
+ $('#prev').disabled=page===0;$('#next').disabled=page===6;
+ paint();
+}
+function toggle(){
+ if(timer){pause();return;}
+ if(page===6&&tick===0)go(0);
+ // One change at a time. Pausing preserves the current example.
+ const demo=[[],['q',2,3,4],['c',0,100,1000],['b',0,1,2],
+             ['step',400,end1,end2,18851,19351,20351,end3],['stage',0,1,2],['ideal',1,0]];
+ timer=setInterval(()=>{
+  const [field,...values]=demo[page];
+  if(tick<values.length){
+   state[field]=values[tick++];paint();return;
+  }
+  if(++tick<Math.max(3,values.length+2))return;
+  if(page===6){pause();tick=0;return;}
+  tick=0;go(page+1,true);
+ },2400);
+ playback();
+}
+$('nav').onclick=e=>{const el=e.target.closest('button');if(el)go(+el.dataset.page);};
+$('#prev').onclick=()=>go(page-1);$('#next').onclick=()=>go(page+1);
+$('#reset').onclick=()=>{state=initial();go(0);};$('#play').onclick=toggle;
+function activate(el){
+ const {key,v}=el.dataset;
+ if(key==='page'){go(+v);return;}
+ pause();tick=0;state[key]=+v;paint();
+}
+scene.onclick=e=>{const el=e.target.closest('[data-key]');if(el)activate(el);};
+slider.oninput=()=>{pause();tick=0;state[page===2?'c':'step']=slider.valueAsNumber;paint(false);};
+slider.onpointerup=()=>slider.blur();
+document.addEventListener('keydown',e=>{
+ if(e.altKey||e.metaKey||e.ctrlKey)return;
+ if(e.key==='Enter'&&e.target.matches('[data-key]')){e.preventDefault();activate(e.target);return;}
+ if(e.code==='Space'||e.key===' '){e.preventDefault();if(!e.repeat)toggle();return;}
+ if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
+  if(e.target===slider)return;
+  e.preventDefault();go(page+(e.key==='ArrowRight'?1:-1));
+ }
+});
+go(0);
+</script>
+</body>
+</html>

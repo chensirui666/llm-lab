@@ -1,11 +1,14 @@
-"""M9 停靠点 3：离线合成语料、真实 M8 考卷和纯调度契约。"""
+"""M9 离线合成语料、真实 M8 考卷和纯调度契约。"""
 
 import gzip
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
+from collections import Counter
+from importlib import import_module
 from pathlib import Path
 from runpy import run_path
 
@@ -21,11 +24,11 @@ from llm_lab.tokenizer.special_tokens import SPECIAL_TOKENS
 from llm_lab.train import DeterministicSampleCursor, PretrainConfig, compute_swa_save_steps
 
 ROOT = Path(__file__).resolve().parents[1]
-PREP = run_path(str(ROOT / "scripts/prepare_v2_data.py"))
 ABLATION = run_path(str(ROOT / "scripts/run_m9_local_ablation.py"))
-prepare = PREP["main"]
-load_seen = PREP["load_seen_fingerprints"]
-write_seen = PREP["write_seen_fingerprints"]
+# 上面的脚本已将仓库根目录加入 sys.path，子进程需要可按模块名导入的 worker。
+prep = import_module("scripts.prepare_v2_data")
+load_seen = prep.load_seen_fingerprints
+write_seen = prep.write_seen_fingerprints
 
 
 def fingerprint(text):
@@ -69,14 +72,14 @@ def test_official_recipes():
     )
     assert not any((smoke.compile, smoke.export_hf, smoke.use_wandb, smoke.use_swanlab))
     previous = None
-    for stage, budget, ratios in (
-        (1, 4800, [48, 18, 14, 12, 8]),
-        (2, 1900, [30, 20, 22, 18, 10]),
-        (3, 950, [23, 12, 25, 22, 10, 8]),
+    for stage, seed, budget, ratios in (
+        (1, 1042, 4800, [48, 18, 14, 12, 8]),
+        (2, 142, 1900, [30, 20, 22, 18, 10]),
+        (3, 242, 950, [23, 12, 25, 22, 10, 8]),
     ):
         name = f"pretrain_v2_stage{stage}"
-        recipe = PREP["load_v2_recipe"](ROOT / f"configs/data/{name}.yaml")
-        assert recipe["stage"] == stage and recipe["seed"] == 42 + (stage - 1) * 100
+        recipe = prep.load_v2_recipe(ROOT / f"configs/data/{name}.yaml")
+        assert recipe["stage"] == stage and recipe["seed"] == seed
         assert recipe["target_total_mb"] == budget
         categories = recipe["categories"]
         assert [spec["ratio"] for spec in categories.values()] == [ratio / 100 for ratio in ratios]
@@ -163,13 +166,13 @@ def test_ablation_cli_same_stream_and_exact_budget():
 def test_recursive_jsonl_and_gzip(monkeypatch):
     root = "https://huggingface.co/api/datasets/demo/qa/tree/v1"
     pages = {
-        root + "?limit=100": (
+        root + "?limit=1000": (
             [{"type": "directory", "path": "dir"}],
             f'<{root}?cursor=2>; rel="next"',
         ),
         root + "?cursor=2": ([{"path": "ignore.parquet"}, {"path": "file.jsonl"}], ""),
-        root + "/dir?limit=100": ([{"type": "directory", "path": "dir/sub"}], ""),
-        root + "/dir/sub?limit=100": (
+        root + "/dir?limit=1000": ([{"type": "directory", "path": "dir/sub"}], ""),
+        root + "/dir/sub?limit=1000": (
             [{"path": "dir/sub/nested.jsonl.gz"}, {"path": "ignore.json"}],
             "",
         ),
@@ -193,12 +196,45 @@ def test_recursive_jsonl_and_gzip(monkeypatch):
     source = {"repo": "demo/qa", "revision": "v1", "path": ""}
     info = dict(source, glob="*.jsonl*", format="jsonl", extractor="qa")
     assert list(download._texts(info, 42)) == ["问题：甲\n\n解答：乙", "问题：丙\n\n解答：丁"]
+    assert info["shards"] == ["file.jsonl", "dir/sub/nested.jsonl.gz"]
     assert info["rejected"] == {"invalid_qa": 1}
+    assert (
+        next(download._shards(dict(source, glob="*.jsonl*"), 0))["path"]
+        == "dir/sub/nested.jsonl.gz"
+    )
     book = dict(source, path="book.json", extractor="text", text_field="text")
     assert list(download._texts(book, 42)) == ["book"]
     assert list(download._texts(dict(source, path="book.json"), 42)) == ["wrong"]
     math = dict(source, path="math.json.gz", extractor="problem_solution")
     assert list(download._texts(math, 42)) == ["one\ntwo"]
+
+
+def test_shards_shuffle_across_pages_in_canonical_order(monkeypatch):
+    root = "https://huggingface.co/api/datasets/demo/books/tree/main/data"
+    paths = [f"data/{i}.parquet" for i in range(6)]
+    pages = {
+        root + "?limit=1000": (paths[:2], f'<{root}?cursor=2>; rel="next"'),
+        root + "?cursor=2": (paths[2:4], f'<{root}?cursor=3>; rel="next"'),
+        root + "?cursor=3": (paths[4:], ""),
+    }
+
+    def get(url):
+        items, link = pages[url]
+        return json.dumps([{"path": path} for path in items]).encode(), link
+
+    monkeypatch.setattr(download, "_get", get)
+    source = {"repo": "demo/books", "path": "data"}
+
+    def order(seed):
+        return [item["path"] for item in download._shards(source, seed)]
+
+    first = order(1042)
+    assert sorted(first) == paths
+    assert first[0] == paths[3] and order(3026)[0] == paths[2]
+    assert order(2026)[0] == paths[4]
+    for items, _ in pages.values():
+        items.reverse()
+    assert order(1042) == first
 
 
 def test_cosmopedia_parquet_reads_only_text(monkeypatch):
@@ -337,7 +373,7 @@ def pipeline(tmp_path, monkeypatch, tokenizer):
         path.write_text(yaml.safe_dump(config, sort_keys=False))
         output = tmp_path / f"stage{config['stage']}"
         options = [] if default_exclusion else ["--exclude-jsonl", str(exclusion)]
-        return prepare(
+        return prep.main(
             [
                 "--config",
                 str(path),
@@ -368,7 +404,7 @@ def test_recipe_errors_and_frozen_guards(tmp_path):
     ):
         path.write_text(yaml.safe_dump(config | override))
         with pytest.raises(ValueError):
-            PREP["load_v2_recipe"](path)
+            prep.load_v2_recipe(path)
     for field in (
         {"ratio": 0.9},
         {"min_chars": True},
@@ -383,12 +419,12 @@ def test_recipe_errors_and_frozen_guards(tmp_path):
             )
         )
         with pytest.raises(ValueError):
-            PREP["load_v2_recipe"](path)
+            prep.load_v2_recipe(path)
     for frozen in ("data/clean", "data/tokens", "outputs/tokenizer", "data/eval"):
         alias = tmp_path / Path(frozen).name
         alias.symlink_to(ROOT / frozen, target_is_directory=True)
         with pytest.raises(ValueError, match="冻结"):
-            PREP["_check_directories"](alias / "nested")
+            prep._check_directories(alias / "nested")
 
 
 def test_real_eval_and_cheap_filters_first(pipeline, tmp_path, monkeypatch):
@@ -478,7 +514,7 @@ def test_reuse_top_up_by_category_and_resume(pipeline, tmp_path, monkeypatch):
         cleaned.append(raw)
         return clean_document(raw, *args, **kwargs)
 
-    monkeypatch.setitem(prepare.__globals__, "clean_document", spy)
+    monkeypatch.setattr(prep, "clean_document", spy)
     config = recipe(1, 36, dict.fromkeys(("large", "small", "missing"), 1 / 3))
     config["shuffle_buffer_size"] = 10
     flags = ("--reuse-clean-dir", str(reuse), "--no-eval-filter")
@@ -517,13 +553,144 @@ def test_fallback_transfers_and_uncovered_shortfall(pipeline, tmp_path):
     assert audit["status"] == "failed" and audit["categories"]["education"]["shortfall_bytes"] == 15
 
 
-def test_three_stages_stratified_diag_no_leaks(pipeline, tmp_path):
-    run, remote, _ = pipeline
+def split_documents():
     buckets = {"train": [], "val": []}
     for number in range(4000):
         text = f"ordinary corpus {number:04d}"
         buckets[assign_split(fingerprint(text), val_ratio=0.01)].append(text)
-    train, val = buckets["train"], buckets["val"]
+    return buckets["train"], buckets["val"]
+
+
+@pytest.mark.parametrize("workers", ["0", "-1"])
+def test_prepare_v2_rejects_invalid_workers(pipeline, workers):
+    run, _, calls = pipeline
+    with pytest.raises(ValueError, match="workers"):
+        run(recipe(1, 10, {"books": 1}), "--workers", workers)
+    assert not calls
+
+
+class FailingIndex(EvalContaminationIndex):
+    def check_text(self, text):
+        raise ValueError(f"扫描失败 {text}")
+
+
+def test_workers_report_buffered_error_before_stream_error(pipeline, monkeypatch):
+    run, remote, _ = pipeline
+
+    def broken_stream():
+        yield "first"
+        raise OSError("后续读取失败")
+
+    monkeypatch.setattr(EvalContaminationIndex, "from_eval_dir", lambda path: FailingIndex())
+    remote["books"] = broken_stream()
+    with pytest.raises(ValueError, match="扫描失败 first"):
+        run(recipe(1, 100, {"books": 1}), "--workers", "2")
+
+
+class RecordingIndex(EvalContaminationIndex):
+    """spawn 启动的子进程也能记录真实扫描调用。"""
+
+    def check_text(self, text):
+        with self.log.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps([os.getpid(), text]) + "\n")
+        return super().check_text(text)
+
+
+def test_workers_scan_only_unique_survivors(pipeline, tmp_path, monkeypatch):
+    run, remote, _ = pipeline
+    index = RecordingIndex.from_eval_dir(ROOT / "data/eval")
+    index.log = tmp_path / "scans.jsonl"
+    monkeypatch.setattr(EvalContaminationIndex, "from_eval_dir", lambda path: index)
+    write_seen(tmp_path / "stage1/seen_fps.bin", {short("previous")})
+    question = next(iter_jsonl(ROOT / "data/eval/choices_v1.jsonl"))[1]["question_raw"]
+    first, clean = "first", "clean"
+    last = " ".join(f"word{n}" for n in range(100))
+    remote["alpha"] = [first]
+    remote["books"] = [
+        first,
+        "previous",
+        " excluded ",
+        "<think>",
+        question,
+        question,
+        f" {clean} ",
+        clean,
+        last,
+    ]
+    config = recipe(2, 500, {"alpha": 0.01, "books": 0.99})
+    report = run(config, "--workers", "2")
+    stats = report["categories"]["books"]
+    assert stats["rejected"] == {
+        "duplicate": 2,
+        "previous_stage": 1,
+        "val_overlap": 1,
+        "special_token": 1,
+        "eval_contamination": 2,
+    }
+    assert stats["eval_contamination_hits_by_suite"] == {"ceval": 2}
+    scans = [json.loads(line) for line in index.log.read_text().splitlines()]
+    assert all(pid != os.getpid() for pid, _ in scans)
+    # 接纳的正文各采集、打包一次，污染正文只扫一次，廉价拒绝不增加调用。
+    assert Counter(text for _, text in scans) == {first: 2, clean: 2, last: 2, question: 1}
+
+
+def test_prepare_v2_workers_matches_single_process(pipeline, tmp_path):
+    run, remote, calls = pipeline
+    train, val = split_documents()
+    question = next(iter_jsonl(ROOT / "data/eval/choices_v1.jsonl"))[1]["question_raw"]
+    size = len(train[0])
+    n = 4 * prep.WORKER_BATCH_SIZE + 1
+    large, small = train[:n], train[n : 2 * n + 1]
+    config = recipe(1, 2 * (n * size + 1), {"large": 0.5, "small": 0.5}, cap=2 * size)
+    reuse = tmp_path / "m6"
+    # large 剩 1 字节，放不下的整篇仍应能被 small 收录。
+    write_docs(reuse / "large.jsonl", [*large, val[0], small[1]])
+    write_docs(reuse / "small.jsonl", small[:1])
+
+    def supplement():
+        yield from [
+            large[0],
+            small[0],
+            question,
+            question,
+            val[1],
+            val[2],
+            f" {small[1]} ",
+            small[1],
+        ]
+        yield from small[2:]
+        pytest.fail("达标后不应再拉取远程正文")
+
+    def collect(workers):
+        calls.clear()
+        remote["small"] = supplement()
+        run(config, "--reuse-clean-dir", str(reuse), "--workers", str(workers))
+        assert calls == ["small"]
+        output = tmp_path / "stage1"
+        audit = json.loads((output / "stage_audit.json").read_text())
+        stats = audit["categories"]
+        assert stats["large"]["whole_document_gap_bytes"] == 1
+        assert stats["large"]["boundary_skips"] == 1
+        assert stats["small"]["reused"]["docs"] == 1
+        assert stats["small"]["supplemented"]["docs"] == n + 2
+        assert stats["small"]["rejected"] == {"duplicate": 3, "eval_contamination": 2}
+        assert audit["eval_contamination_hits_by_suite"]["ceval"] == 2
+        assert read_docs(output / "work/clean/small.jsonl") == small
+        assert load_seen([output / "seen_fps.bin"]) == {short(t) for t in large + small + val[:3]}
+        artifacts = {
+            name: (output / name).read_bytes()
+            for name in ("train.bin", "val_diag.bin", "seen_fps.bin", "stage_audit.json")
+        }
+        shards = {p.relative_to(output): p.read_bytes() for p in output.rglob("*.jsonl")}
+        output.rename(tmp_path / f"workers-{workers}")
+        return artifacts, shards
+
+    assert collect(1) == collect(2)
+
+
+def test_three_stages_stratified_diag_no_leaks(pipeline, tmp_path):
+    run, remote, _ = pipeline
+    train, val = split_documents()
     size = len(train[0])
     remote["books"] = train[:1]
     run(recipe(1, size, {"books": 1}))

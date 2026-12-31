@@ -1,6 +1,6 @@
 stage: 1
 target_total_mb: 4800.0
-seed: 42
+seed: 1042
 shuffle_buffer_size: 4000
 diag_val_ratio: 0.0
 diag_val_max_mb: 0.0

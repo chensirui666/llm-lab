@@ -104,21 +104,22 @@ def _shards(source: dict, seed: int) -> Iterator[dict]:
             yield {"path": root}
         return
     pending = [root]
+    shards = []
     while pending:
         directory = pending.pop()
-        url = f"{tree}/{quote(directory)}?limit=100" if directory else f"{tree}?limit=100"
+        url = f"{tree}/{quote(directory)}?limit=1000" if directory else f"{tree}?limit=1000"
         while url:
             body, link = _get(url)
-            shards = []
             for item in json.loads(body):
                 if item.get("type") == "directory":
                     pending.append(item["path"])
                 elif matches(item["path"]):
                     shards.append(item)
-            rng.shuffle(shards)
-            yield from shards
             next_page = re.search(r'<([^>]+)>;\s*rel="next"', link)
             url = next_page[1] if next_page else ""
+    shards.sort(key=lambda item: item["path"])
+    rng.shuffle(shards)
+    yield from shards
 
 
 def _json_lines(url: str) -> Iterator[dict]:
